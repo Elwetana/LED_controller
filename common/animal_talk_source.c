@@ -23,6 +23,7 @@ enum
     PLAYER_COUNT = 2,
     TICK_SAMPLE = PLAYER_COUNT,
     TICK_FRAMES = SOUND_PLAYER_SAMPLE_RATE * 35 / 1000,
+    MAX_EXTRA_TAP_DETAILS = 64,
     TOKEN_LENGTH = 32
 };
 
@@ -68,7 +69,12 @@ static struct
     int matched[ANIMAL_TALK_MAX_NOTES];
     int timing_ms[ANIMAL_TALK_MAX_NOTES];
     unsigned int extra;
-    char report[256 + 13 * ANIMAL_TALK_MAX_NOTES];
+    struct
+    {
+        int player;
+        int offset_ms;
+    } extra_taps[MAX_EXTRA_TAP_DETAILS];
+    char report[256 + 13 * ANIMAL_TALK_MAX_NOTES + 48 * MAX_EXTRA_TAP_DETAILS];
     ws2811_led_t shown_colour;
 } game;
 
@@ -169,7 +175,16 @@ static void finish_response(void)
     for (int i = 0; i < game.round.note_count; ++i)
         length += snprintf(game.report + length, sizeof(game.report) - length,
                            "%s%s", i ? "," : "", timings[i]);
-    snprintf(game.report + length, sizeof(game.report) - length, "]}}");
+    length += snprintf(game.report + length, sizeof(game.report) - length, "],\"extra_taps\":[");
+    unsigned int recorded = game.extra < MAX_EXTRA_TAP_DETAILS ? game.extra : MAX_EXTRA_TAP_DETAILS;
+    for (unsigned int i = 0; i < recorded; ++i)
+    {
+        length += snprintf(game.report + length, sizeof(game.report) - length,
+                           "%s{\"note\":\"%s\",\"offset_ms\":%d}", i ? "," : "",
+                           parts[game.extra_taps[i].player].note, game.extra_taps[i].offset_ms);
+    }
+    snprintf(game.report + length, sizeof(game.report) - length, "],\"extra_taps_omitted\":%u}}",
+             game.extra - recorded);
 
     schedule_section(0, 0, 0);
     game.phase = RESULT;
@@ -219,9 +234,16 @@ static const char* play_tap(int player, char* response, size_t size)
         return response;
     }
 
+    int offset_ms = (int)(frame * 1000 / SOUND_PLAYER_SAMPLE_RATE);
+    if (game.extra < MAX_EXTRA_TAP_DETAILS)
+    {
+        game.extra_taps[game.extra].player = player;
+        game.extra_taps[game.extra].offset_ms = offset_ms;
+    }
     game.extra++;
-    snprintf(response, size, "{\"result\":\"ok\",\"round_id\":\"%llu\",\"tap\":\"extra\"}",
-             (unsigned long long)game.round_id);
+    snprintf(response, size,
+             "{\"result\":\"ok\",\"round_id\":\"%llu\",\"tap\":\"extra\",\"note\":\"%s\",\"offset_ms\":%d}",
+             (unsigned long long)game.round_id, parts[player].note, offset_ms);
     return response;
 }
 
