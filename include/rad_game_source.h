@@ -75,9 +75,9 @@ struct RadGameSong
 {
 	char* filename;
 	double* bpms;
-	long* bpm_switch; //!< time in us from the start of the song
+	int64_t* bpm_switch_frames; //!< corrected song position at each tempo change
 	int n_bpms;
-    long delay;
+    int64_t offset_frames;
     int signature;
 };
 
@@ -89,18 +89,27 @@ typedef struct SRadGameSongs
 	int current_song;
 	int current_bpm_index;
 	double current_beat;
-	long last_update;
-	long time_offset;	//< in ms
+    int64_t offset_frames; //!< add to the played song-frame position
 } RadGameSongs;
 
 extern RadGameSongs rad_game_songs;
 /*!
  * @brief check if the song frequency haven't changed
- * @param t current song elapsed time in microseconds
+ * @param played_frames frames played from the start of the backing track
  * @return 1 if there is new frequency, 0 if the frequency is the same
 */
-int RadGameSong_update_freq(long t);
+int RadGameSong_update_freq(uint64_t played_frames);
 void RadGameSong_start_random();
+
+enum RadEffect
+{
+    RAD_REWARD_1, RAD_REWARD_2, RAD_REWARD_3, RAD_REWARD_4,
+    RAD_PLAYER_1, RAD_PLAYER_2, RAD_PLAYER_3, RAD_PLAYER_4,
+    RAD_GET_READY, RAD_PRESS_START, RAD_LOSE, RAD_WIN, RAD_WIN_GAME,
+    RAD_EFFECT_COUNT
+};
+
+void RadGame_play_effect(enum RadEffect effect);
 
 typedef struct SRadMovingObject
 {

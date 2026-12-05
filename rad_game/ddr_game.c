@@ -434,9 +434,7 @@ int RGM_DDR_update_leds(ws2811_t* ledstrip)
         ledstrip->channel[0].leds[led] = 0x0;
     }
     //update player
-    long time_pos = SoundPlayer_play(SE_N_EFFECTS);
-    if (time_pos == -1)
-    //if (time_pos > 30e6)
+    if (!SoundPlayer_voice_playing(SOUND_BACKING))
     {
         long total_score = 0;
         for (int p = 0; p < rad_game_source.n_players; ++p) total_score += ddr_emitors.data[p].points;
@@ -445,7 +443,7 @@ int RGM_DDR_update_leds(ws2811_t* ledstrip)
         return 1;
     }
     //else -- check if bpm freq had not changed
-    int freq_changed = RadGameSong_update_freq(time_pos);
+    int freq_changed = RadGameSong_update_freq(SoundPlayer_played_frames(SOUND_BACKING));
     //update emitors
     DdrEmitors_update();
     //update bullets

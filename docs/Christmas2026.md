@@ -1,8 +1,10 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.6 — Animal Talk command and controls  
+**Version:** 0.7 — Animal Talk call-and-response
+
 **Date:** 2026-12-05  
-**Status:** Design agreed in principle; M1 implemented with isolated playback tests, live tree testing pending  
+**Status:** Design agreed in principle; M1 live-tested, M2 ready for a two-player tree playtest
+
 **Intended repository location:** `LED_controller/docs/Christmas2026.md`
 
 This document captures the design discussion for the 2026 Christmas tree activity and the starting point for development. It is not a description of implemented functionality. Items marked **Agreed** express current design decisions; **Proposed** items are starting points to test; **Open** items require further discussion or measurements. Do not silently promote proposals to requirements.
@@ -239,6 +241,14 @@ Open Animal Talk from the tree controls and start or join the mode. Leave releas
 
 Implement score playback, player allocation, demonstration, count-in, response and evaluation. Use dummy rewards. Test with actual group sizes, including someone who cannot reliably identify pitch. Verify every player gets a note, shared-colour/pitch identities require cooperation, wrong inputs are perceptible, and retries are understandable. Validate timing thresholds against measured latency and musical playtests. Test reconnects, simultaneous requests and mode resets.
 
+#### M2 implementation
+
+Animal Talk now has a silent-backing tryout with one note and colour per phone. The session that starts the minigame leads the round and can start the demonstration once both players have joined. The lead player can return to tryout, replay the demonstration, or start a response. The phones retain the existing pads and show round controls only to the lead player.
+
+The demonstration plays one bar at 120 BPM with C5, G5, C5, and a rest. The response starts with four metronome ticks and then plays the same opening bar of the backing track. The controller schedules the backing and cues in audio frames, ignores inputs during the demonstration and count-in, and measures accepted response taps against the estimated audible sample position.
+
+The provisional matching window is 150 ms around an expected onset. The server logs one round report with matched, missed, and extra notes plus signed timing offsets in milliseconds. There is no success threshold in this prototype. The tree and speaker installation still need a two-player M2 playtest.
+
 ### M3 — Language and integrated activity
 
 Implement Showing, Teaching, shared vocabulary, word reveal, and the private configuration boundary. Test with a dummy clue. Verify no premature reveal, no duplicate learned word, no lost shared state during ordinary reconnection, no overlapping incompatible tree activities, and no answer checker or automatic clue translation. Test the real palette/sign readability and phrase grouping on the tree. Decide persistence and reset behavior before deployment.
@@ -282,3 +292,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.4 | 2026-12-05 | Recorded the M1 source, phone controls, beat-end rule and isolated playback verification. |
 | 0.5 | 2026-12-05 | Updated the prototype audio path to match the Animal Talk source name. |
 | 0.6 | 2026-12-05 | Aligned the Python module, phone page, controller command and audio setting with the Animal Talk name. |
+| 0.7 | 2026-12-05 | Recorded the M2 tryout, demonstration, response, and debug scoring flow. |

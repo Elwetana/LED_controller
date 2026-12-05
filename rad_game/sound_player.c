@@ -1,15 +1,13 @@
-#include <assert.h>
+#define _CRT_SECURE_NO_WARNINGS
+
 #include <errno.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #ifdef __linux__
 #include <alsa/asoundlib.h>
-#else
-#include "faketime.h"
 #endif
 
 #include "sound_player.h"
@@ -17,27 +15,40 @@
 enum
 {
     CHANNELS = 2,
-    SAMPLED_LATENCY_US = 40000,
-    SAMPLED_NOTE_HISTORY = 4 * (SOUND_PLAYER_SAMPLE_RATE / 25)
+    LATENCY_US = 40000,
+    CLIP_CACHE_FRAMES = 4096,
+    MAX_SOURCE_FRAME_BYTES = 6,
+    EFFECT_HISTORY_FRAMES = 4 * (SOUND_PLAYER_SAMPLE_RATE / 25)
 };
 
-struct SampledTrack
+struct SoundClip
 {
-    int16_t* samples;
-    unsigned int frames;
+    struct SoundClip* next;
+    FILE* file;
+    char* path;
+    long data_offset;
+    unsigned int rate;
+    unsigned int channels;
+    unsigned int sample_bytes;
+    uint64_t input_frames;
+    uint64_t output_frames;
+    uint64_t cache_start;
+    size_t cached_frames;
+    int read_failed;
+    int16_t cache[CLIP_CACHE_FRAMES * CHANNELS];
 };
 
-static struct
+static SoundClip* clips;
+
+static struct Voice
 {
-    struct SampledTrack backing;
-    struct SampledTrack* notes;
-    int note_count;
-    int note_index;
-    int ready;
-    uint64_t lead_start;
-    uint64_t lead_end;
-    int queued_notes[SAMPLED_NOTE_HISTORY];
-} sampled_loop;
+    struct SoundPlayerCue immediate;
+    const struct SoundPlayerCue* cues;
+    int count;
+} voices[SOUND_VOICE_COUNT];
+
+static unsigned int backing_shift;
+static SoundClip* effect_history[EFFECT_HISTORY_FRAMES];
 
 static struct
 {
@@ -50,94 +61,32 @@ static struct
     int pending_frames;
     int pending_offset;
     int queued_frames;
-    int end_of_stream;
     uint64_t frames_written;
     uint64_t started_at_ns;
 } playback;
 
-struct SoundEffect
-{
-    int16_t* data;
-    int frames;
-    int position;
-};
+static void render_audio(int16_t* output, int frames);
+static void remember_effects(uint64_t first, int frames);
 
-static enum { IDLE, SONG, EFFECT_ONLY } legacy_mode;
-static unsigned int legacy_latency_us = SAMPLED_LATENCY_US;
-static uint64_t song_start_ns;
-static FILE* song;
-static int is_looped;
-static char queued_file[255];
-static struct SoundEffect effects[SE_N_EFFECTS];
-static enum ESoundEffects current_effect = SE_N_EFFECTS;
-
-static const char* const effect_files[SE_N_EFFECTS] =
-{
-    "sound/reward1_1.wav", //SE_Reward01
-    "sound/rewardnotif2_1.wav", //SE_Reward02
-    "sound/reward2_2.wav", //SE_Reward03
-    "sound/rewardnotif3_1.wav", //SE_Reward04
-    "sound/playerOne.wav",
-    "sound/playerTwo.wav",
-    "sound/playerThree.wav",
-    "sound/playerFour.wav",
-    "sound/get_ready.wav",
-    "sound/press_start.wav",
-    "sound/level_failed.wav",
-    "sound/level_cleared.wav",
-    "sound/you_win.wav",
-    "sound/m3_bullet_fire.wav",
-    "sound/m3_ball_impact.wav",
-    "sound/m3_jewels_crash_1.wav",
-    "sound/m3_jewels_crash_2.wav",
-    "sound/m3_jewels_crash_3.wav",
-    "sound/m3_tick.wav",
-    "sound/m3_fanfare.wav"
-};
-
-static uint64_t monotonic_ns(void)
-{
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC_RAW, &now);
-    return (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec;
-}
-
-static void reset_playback_timeline(uint64_t now_ns)
-{
-    playback.pending_frames = 0;
-    playback.pending_offset = 0;
-    playback.end_of_stream = 0;
-    playback.frames_written = 0;
-    playback.started_at_ns = now_ns;
-}
-
-static void close_playback(int drain)
+static void close_playback(void)
 {
 #ifdef __linux__
     if (playback.handle)
     {
-        if (drain)
-        {
-            snd_pcm_nonblock(playback.handle, 0);
-            snd_pcm_drain(playback.handle);
-        }
-        else
-            snd_pcm_drop(playback.handle);
+        snd_pcm_drop(playback.handle);
         snd_pcm_close(playback.handle);
     }
-#else
-    (void)drain;
 #endif
     free(playback.buffer);
     memset(&playback, 0, sizeof(playback));
 }
 
-static int open_playback(const char* device, unsigned int latency_us, uint64_t now_ns)
+int SoundPlayer_init(const char* device, uint64_t now_ns)
 {
     if (playback.buffer)
         return 1;
 
-    int target = (int)((uint64_t)SOUND_PLAYER_SAMPLE_RATE * latency_us / 1000000);
+    int target = (int)((uint64_t)SOUND_PLAYER_SAMPLE_RATE * LATENCY_US / 1000000);
     if (!target)
         target = 1;
 #ifdef __linux__
@@ -154,7 +103,7 @@ static int open_playback(const char* device, unsigned int latency_us, uint64_t n
     snd_pcm_uframes_t period_frames;
     error = snd_pcm_set_params(playback.handle, SND_PCM_FORMAT_S16_LE,
                                SND_PCM_ACCESS_RW_INTERLEAVED, CHANNELS,
-                               SOUND_PLAYER_SAMPLE_RATE, 0, latency_us);
+                               SOUND_PLAYER_SAMPLE_RATE, 0, LATENCY_US);
     if (error >= 0)
         error = snd_pcm_get_params(playback.handle, &buffer_frames, &period_frames);
     if (error >= 0)
@@ -170,7 +119,7 @@ static int open_playback(const char* device, unsigned int latency_us, uint64_t n
     if (error < 0)
     {
         fprintf(stderr, "SoundPlayer configure %s: %s\n", pcm_name, snd_strerror(error));
-        close_playback(0);
+        close_playback();
         return 0;
     }
     playback.capacity = buffer_frames;
@@ -188,11 +137,11 @@ static int open_playback(const char* device, unsigned int latency_us, uint64_t n
     if (!playback.buffer)
     {
         fprintf(stderr, "SoundPlayer could not allocate its PCM buffer\n");
-        close_playback(0);
+        close_playback();
         return 0;
     }
     playback.target_frames = target;
-    reset_playback_timeline(now_ns);
+    playback.started_at_ns = now_ns;
     return 1;
 }
 
@@ -232,13 +181,6 @@ static int read_playback_queue(uint64_t now_ns, int* available)
     snd_pcm_sframes_t writable;
     snd_pcm_sframes_t queued;
     int error = snd_pcm_avail_delay(playback.handle, &writable, &queued);
-    if (error == -EPIPE && playback.end_of_stream)
-    {
-        /* The final submitted frames have played. */
-        playback.queued_frames = 0;
-        *available = 0;
-        return 1;
-    }
     if (error < 0)
     {
         error = recover_playback(error);
@@ -292,12 +234,16 @@ static int submit_playback_frames(int frames)
 }
 
 /* The renderer is called only when there are no unsubmitted frames left. */
-static int refill_playback(uint64_t now_ns, int (*render)(int16_t*, int),
-                           void (*on_write)(uint64_t, int))
+int SoundPlayer_update(uint64_t now_ns)
 {
     int available;
-    if (!read_playback_queue(now_ns, &available))
+    if (!playback.buffer)
         return 0;
+    if (!read_playback_queue(now_ns, &available))
+    {
+        close_playback();
+        return 0;
+    }
 
     int budget = available;
     int written = 0;
@@ -306,26 +252,22 @@ static int refill_playback(uint64_t now_ns, int (*render)(int16_t*, int),
         int pending = playback.pending_frames - playback.pending_offset;
         if (!pending)
         {
-            if (playback.end_of_stream)
-                break;
-            pending = render(playback.buffer, budget);
+            pending = budget;
+            render_audio(playback.buffer, pending);
             playback.pending_frames = pending;
             playback.pending_offset = 0;
-            if (!pending)
-            {
-                playback.end_of_stream = 1;
-                break;
-            }
         }
 
         int count = pending < budget ? pending : budget;
         int sent = submit_playback_frames(count);
         if (sent < 0)
+        {
+            close_playback();
             return 0;
+        }
         if (!sent)
             break;
-        if (on_write)
-            on_write(playback.frames_written, sent);
+        remember_effects(playback.frames_written, sent);
         playback.frames_written += sent;
         playback.pending_offset += sent;
         playback.queued_frames += sent;
@@ -344,402 +286,337 @@ static int refill_playback(uint64_t now_ns, int (*render)(int16_t*, int),
     return 1;
 }
 
-/* Rhythm games lower the backing for effects. Sampled loops pass a zero shift. */
-static int16_t mix_sample(int backing, int lead, int backing_shift)
+static uint32_t little_endian(const unsigned char* bytes, int size)
 {
-    int value = (backing >> backing_shift) + lead;
-    if (value > INT16_MAX)
-        value = INT16_MAX;
-    if (value < INT16_MIN)
-        value = INT16_MIN;
-    return (int16_t)value;
+    uint32_t value = 0;
+    for (int i = 0; i < size; ++i)
+        value |= (uint32_t)bytes[i] << (8 * i);
+    return value;
 }
 
-static void finish_legacy_playback(int drain)
-{
-    if (song)
-    {
-        fclose(song);
-        song = NULL;
-    }
-    current_effect = SE_N_EFFECTS;
-    legacy_mode = IDLE;
-    close_playback(drain);
-}
-
-static FILE* open_song(const char* filename)
-{
-    FILE* file = fopen(filename, "rb");
-    if (file && !fseek(file, 44, SEEK_SET))
-        return file;
-    if (file)
-        fclose(file);
-    fprintf(stderr, "SoundPlayer cannot open %s\n", filename);
-    return NULL;
-}
-
-static void start_playing(const char* filename, int loop)
-{
-    if (song)
-        fclose(song);
-    song = open_song(filename);
-    if (!song || !open_playback(NULL, legacy_latency_us, monotonic_ns()))
-    {
-        finish_legacy_playback(0);
-        return;
-    }
-    is_looped = loop;
-    queued_file[0] = 0;
-    song_start_ns = monotonic_ns();
-    reset_playback_timeline(song_start_ns);
-    legacy_mode = SONG;
-    printf("Starting to play song %s\n", filename);
-}
-
-void SoundPlayer_start(char* filename)
-{
-    start_playing(filename, 0);
-}
-
-void SoundPlayer_start_looped(char* filename)
-{
-    start_playing(filename, 1);
-}
-
-void SoundPlayer_queue_looped(char* filename)
-{
-    is_looped = 1;
-    snprintf(queued_file, sizeof(queued_file), "%s", filename);
-}
-
-enum ESoundEffects SoundPlayer_get_current_effect(void)
-{
-    return current_effect;
-}
-
-static int read_song(int16_t* output, int frames)
-{
-    int filled = 0;
-    while (filled < frames)
-    {
-        int count = (int)fread(output + filled * CHANNELS, CHANNELS * sizeof(*output),
-                               frames - filled, song);
-        filled += count;
-        if (filled == frames || !is_looped || ferror(song))
-            break;
-
-        if (queued_file[0])
-        {
-            FILE* next_song = open_song(queued_file);
-            queued_file[0] = 0;
-            if (next_song)
-            {
-                fclose(song);
-                song = next_song;
-                continue;
-            }
-        }
-        if (fseek(song, 44, SEEK_SET))
-            break;
-        /* Even a short loop can span several wraps. Stop on an empty file. */
-        count = (int)fread(output + filled * CHANNELS, CHANNELS * sizeof(*output),
-                           frames - filled, song);
-        if (!count)
-            break;
-        filled += count;
-    }
-    return filled;
-}
-
-static int render_legacy_audio(int16_t* output, int frames)
-{
-    int count = legacy_mode == SONG ? read_song(output, frames) : 0;
-    if (current_effect == SE_N_EFFECTS)
-        return count;
-
-    struct SoundEffect* effect = &effects[current_effect];
-    int effect_frames = effect->frames - effect->position;
-    if (effect_frames > frames)
-        effect_frames = frames;
-    if (effect_frames > count)
-    {
-        memset(output + count * CHANNELS, 0, (effect_frames - count) * CHANNELS * sizeof(*output));
-        if (!count && legacy_mode == SONG)
-        {
-            fclose(song);
-            song = NULL;
-            legacy_mode = EFFECT_ONLY;
-        }
-        count = effect_frames;
-    }
-
-    for (int i = 0; i < effect_frames * CHANNELS; ++i)
-        output[i] = mix_sample(output[i], effect->data[effect->position * CHANNELS + i], 2);
-    effect->position += effect_frames;
-    if (effect->position == effect->frames)
-        current_effect = SE_N_EFFECTS;
-    return count;
-}
-
-long SoundPlayer_play(enum ESoundEffects new_effect)
-{
-    if (sampled_loop.ready)
-        return -1;
-
-    uint64_t now = monotonic_ns();
-    if (new_effect != SE_N_EFFECTS)
-    {
-        current_effect = new_effect;
-        effects[current_effect].position = 0;
-        playback.end_of_stream = 0;
-        if (legacy_mode == IDLE)
-        {
-            if (!open_playback(NULL, legacy_latency_us, now))
-            {
-                current_effect = SE_N_EFFECTS;
-                return -1;
-            }
-            reset_playback_timeline(now);
-            legacy_mode = EFFECT_ONLY;
-        }
-    }
-
-    if (legacy_mode == IDLE)
-        return -1;
-    if (!refill_playback(now, render_legacy_audio, NULL) ||
-        (playback.end_of_stream && !playback.queued_frames))
-    {
-        finish_legacy_playback(0);
-        return -1;
-    }
-    if (legacy_mode == EFFECT_ONLY)
-        return -2;
-
-    /* Rhythm'n'Dance song offsets are calibrated against elapsed microseconds. */
-    uint64_t elapsed_us = (now - song_start_ns) / 1000;
-    return elapsed_us > LONG_MAX ? LONG_MAX : (long)elapsed_us;
-}
-
-void SoundPlayer_stop(void)
-{
-    if (legacy_mode != IDLE)
-        finish_legacy_playback(1);
-}
-
-static void load_effects(void)
-{
-    const int max_frames = 4 * SOUND_PLAYER_SAMPLE_RATE;
-    int16_t* samples = malloc(max_frames * CHANNELS * sizeof(*samples));
-    if (!samples)
-        return;
-    for (int i = 0; i < SE_N_EFFECTS; ++i)
-    {
-        FILE* file = open_song(effect_files[i]);
-        if (!file)
-            continue;
-        int frames = (int)fread(samples, CHANNELS * sizeof(*samples), max_frames, file);
-        fclose(file);
-        if (!frames)
-            continue;
-
-        size_t bytes = frames * CHANNELS * sizeof(*samples);
-        effects[i].data = malloc(bytes);
-        if (!effects[i].data)
-            continue;
-        memcpy(effects[i].data, samples, bytes);
-        effects[i].frames = frames;
-    }
-    free(samples);
-}
-
-void SoundPlayer_init(int frame_time)
-{
-    legacy_latency_us = frame_time > 0 ? 2U * (unsigned int)frame_time : SAMPLED_LATENCY_US;
-    open_playback(NULL, legacy_latency_us, monotonic_ns());
-    load_effects();
-}
-
-void SoundPlayer_destruct(void)
-{
-    finish_legacy_playback(0);
-    for (int i = 0; i < SE_N_EFFECTS; ++i)
-        free(effects[i].data);
-    memset(effects, 0, sizeof(effects));
-    free(sampled_loop.backing.samples);
-    for (int i = 0; i < sampled_loop.note_count; ++i)
-        free(sampled_loop.notes[i].samples);
-    free(sampled_loop.notes);
-    memset(&sampled_loop, 0, sizeof(sampled_loop));
-}
-
-static uint32_t little_endian(const unsigned char* bytes)
-{
-    return (uint32_t)bytes[0] | (uint32_t)bytes[1] << 8 |
-           (uint32_t)bytes[2] << 16 | (uint32_t)bytes[3] << 24;
-}
-
-static int load_sampled_track(struct SampledTrack* track, const char* path)
+static FILE* open_clip_file(const char* path)
 {
     FILE* file = fopen(path, "rb");
 #ifndef __linux__
     if (!file)
     {
-        char parent_path[256];
-        int length = snprintf(parent_path, sizeof(parent_path), "../%s", path);
-        if (length >= 0 && (size_t)length < sizeof(parent_path))
-            file = fopen(parent_path, "rb");
+        char parent[512];
+        int length = snprintf(parent, sizeof(parent), "../%s", path);
+        if (length >= 0 && (size_t)length < sizeof(parent))
+            file = fopen(parent, "rb");
     }
 #endif
-    if (!file)
-        return 0;
+    return file;
+}
 
-    /* The offline renderer produces canonical stereo signed 16-bit PCM WAV. */
-    unsigned char header[44];
+static int read_wav_info(SoundClip* clip)
+{
+    FILE* file = clip->file;
+    unsigned char header[12];
     if (fread(header, 1, sizeof(header), file) != sizeof(header) ||
-        memcmp(header, "RIFF", 4) || memcmp(header + 8, "WAVEfmt ", 8) ||
-        little_endian(header + 16) != 16 || little_endian(header + 20) != 0x00020001 ||
-        little_endian(header + 24) != SOUND_PLAYER_SAMPLE_RATE || little_endian(header + 32) != 0x00100004 ||
-        memcmp(header + 36, "data", 4))
-    {
-        fclose(file);
+        memcmp(header, "RIFF", 4) || memcmp(header + 8, "WAVE", 4))
         return 0;
+
+    uint32_t riff_bytes = little_endian(header + 4, 4);
+    if (riff_bytes < 4)
+        return 0;
+    uint64_t riff_end = (uint64_t)riff_bytes + 8;
+    uint32_t data_bytes = 0;
+    int has_format = 0;
+    unsigned char chunk[8];
+    long position;
+    while ((position = ftell(file)) >= 0 && (uint64_t)position + sizeof(chunk) <= riff_end &&
+           fread(chunk, 1, sizeof(chunk), file) == sizeof(chunk))
+    {
+        uint32_t bytes = little_endian(chunk + 4, 4);
+        uint64_t payload = (uint64_t)position + sizeof(chunk);
+        uint64_t next = payload + bytes + (bytes & 1);
+        if (payload + bytes > riff_end || next > LONG_MAX)
+            return 0;
+
+        if (!memcmp(chunk, "fmt ", 4))
+        {
+            unsigned char format[16];
+            if (bytes < sizeof(format) || fread(format, 1, sizeof(format), file) != sizeof(format) ||
+                little_endian(format, 2) != 1)
+                return 0;
+
+            clip->channels = little_endian(format + 2, 2);
+            clip->rate = little_endian(format + 4, 4);
+            unsigned int bits = little_endian(format + 14, 2);
+            if ((clip->channels != 1 && clip->channels != 2) || !clip->rate ||
+                (bits != 16 && bits != 24))
+                return 0;
+            clip->sample_bytes = bits / 8;
+            if (little_endian(format + 12, 2) != clip->channels * clip->sample_bytes)
+                return 0;
+            has_format = 1;
+        }
+        else if (!memcmp(chunk, "data", 4))
+        {
+            clip->data_offset = (long)payload;
+            data_bytes = bytes;
+        }
+
+        if (has_format && data_bytes)
+            break;
+        if (fseek(file, (long)next, SEEK_SET))
+            return 0;
     }
 
-    uint32_t bytes = little_endian(header + 40);
-    if (!bytes || bytes % 4 || bytes > 32 * SOUND_PLAYER_SAMPLE_RATE * 4)
-    {
-        fclose(file);
+    if (!has_format || !data_bytes)
         return 0;
-    }
-    int16_t* samples = malloc(bytes);
-    int ok = samples && fread(samples, 1, bytes, file) == bytes;
-    fclose(file);
-    if (!ok)
-    {
-        free(samples);
+    unsigned int frame_bytes = clip->sample_bytes * clip->channels;
+    if (data_bytes % frame_bytes)
         return 0;
+    clip->input_frames = data_bytes / frame_bytes;
+    clip->output_frames = (clip->input_frames * SOUND_PLAYER_SAMPLE_RATE + clip->rate - 1) / clip->rate;
+    return clip->output_frames != 0;
+}
+
+static int read_clip_frame(SoundClip* clip, uint64_t frame, int16_t stereo[CHANNELS])
+{
+    if (frame >= clip->input_frames || clip->read_failed)
+        return 0;
+    if (frame < clip->cache_start || frame - clip->cache_start >= clip->cached_frames)
+    {
+        unsigned int frame_bytes = clip->sample_bytes * clip->channels;
+        uint64_t available = clip->input_frames - frame;
+        size_t count = available < CLIP_CACHE_FRAMES ? (size_t)available : CLIP_CACHE_FRAMES;
+        unsigned char bytes[CLIP_CACHE_FRAMES * MAX_SOURCE_FRAME_BYTES];
+        uint64_t offset = (uint64_t)clip->data_offset + frame * frame_bytes;
+        if (offset > LONG_MAX || fseek(clip->file, (long)offset, SEEK_SET) ||
+            fread(bytes, frame_bytes, count, clip->file) != count)
+        {
+            clip->read_failed = 1;
+            fprintf(stderr, "SoundPlayer cannot read PCM frames from %s\n", clip->path);
+            return 0;
+        }
+        for (size_t i = 0; i < count; ++i)
+        {
+            const unsigned char* input = bytes + i * frame_bytes + clip->sample_bytes - 2;
+            clip->cache[i * CHANNELS] = (int16_t)little_endian(input, 2);
+            clip->cache[i * CHANNELS + 1] = clip->channels == 1 ?
+                clip->cache[i * CHANNELS] : (int16_t)little_endian(input + clip->sample_bytes, 2);
+        }
+        clip->cache_start = frame;
+        clip->cached_frames = count;
     }
-    track->samples = samples;
-    track->frames = bytes / 4;
+
+    size_t cached = (size_t)(frame - clip->cache_start) * CHANNELS;
+    stereo[0] = clip->cache[cached];
+    stereo[1] = clip->cache[cached + 1];
     return 1;
 }
 
-static int sample_at_frame(uint64_t position)
+SoundClip* SoundPlayer_load_clip(const char* path)
 {
-    if (position < sampled_loop.lead_start || position >= sampled_loop.lead_end)
-        return 0;
-    return sampled_loop.note_index + 1;
+    for (SoundClip* clip = clips; clip; clip = clip->next)
+        if (!strcmp(clip->path, path))
+            return clip;
+
+    SoundClip* clip = calloc(1, sizeof(*clip));
+    if (!clip)
+        return NULL;
+    size_t path_bytes = strlen(path) + 1;
+    clip->path = malloc(path_bytes);
+    if (clip->path)
+        memcpy(clip->path, path, path_bytes);
+    clip->file = open_clip_file(path);
+    if (!clip->path || !clip->file || !read_wav_info(clip))
+    {
+        fprintf(stderr, "SoundPlayer cannot load PCM WAV %s\n", path);
+        if (clip->file)
+            fclose(clip->file);
+        free(clip->path);
+        free(clip);
+        return NULL;
+    }
+    int16_t first_frame[CHANNELS];
+    if (!read_clip_frame(clip, 0, first_frame))
+    {
+        fclose(clip->file);
+        free(clip->path);
+        free(clip);
+        return NULL;
+    }
+
+    clip->next = clips;
+    clips = clip;
+    return clip;
 }
 
-static int render_sampled_audio(int16_t* output, int frames)
+uint64_t SoundPlayer_clip_frames(SoundClip* clip)
+{
+    return clip ? clip->output_frames : 0;
+}
+
+static uint64_t cue_end(const struct SoundPlayerCue* cue)
+{
+    if (!cue->clip)
+        return cue->start_frame;
+    if (cue->end_frame)
+    {
+        uint64_t natural_end = cue->start_frame + cue->clip->output_frames;
+        return cue->loop || cue->end_frame < natural_end ? cue->end_frame : natural_end;
+    }
+    return cue->loop ? UINT64_MAX : cue->start_frame + cue->clip->output_frames;
+}
+
+static const struct SoundPlayerCue* cue_at(enum SoundVoice voice, uint64_t position)
+{
+    const struct Voice* track = &voices[voice];
+    for (int i = track->count - 1; i >= 0; --i)
+    {
+        const struct SoundPlayerCue* cue = &track->cues[i];
+        if (position >= cue->start_frame)
+            return position < cue_end(cue) ? cue : NULL;
+    }
+    return NULL;
+}
+
+static void render_clip(const struct SoundPlayerCue* cue, uint64_t position, int16_t stereo[CHANNELS])
+{
+    if (!cue)
+        return;
+
+    SoundClip* clip = cue->clip;
+    uint64_t offset = position - cue->start_frame;
+    if (cue->loop)
+        offset %= clip->output_frames;
+    uint64_t native_position = offset * clip->rate;
+    uint64_t frame = native_position / SOUND_PLAYER_SAMPLE_RATE;
+    unsigned int fraction = native_position % SOUND_PLAYER_SAMPLE_RATE;
+    if (!read_clip_frame(clip, frame, stereo) || !fraction || frame + 1 >= clip->input_frames)
+        return;
+
+    int16_t next[CHANNELS];
+    if (read_clip_frame(clip, frame + 1, next))
+    {
+        for (int channel = 0; channel < CHANNELS; ++channel)
+        {
+            int32_t difference = next[channel] - stereo[channel];
+            stereo[channel] += (int32_t)((int64_t)difference * fraction / SOUND_PLAYER_SAMPLE_RATE);
+        }
+    }
+}
+
+static void render_audio(int16_t* output, int frames)
 {
     for (int i = 0; i < frames; ++i)
     {
         uint64_t position = playback.frames_written + i;
-        size_t backing_frame = position % sampled_loop.backing.frames;
-        int part = sample_at_frame(position);
+        const struct SoundPlayerCue* effect = cue_at(SOUND_EFFECT, position);
+        int16_t backing[CHANNELS] = {0};
+        int16_t foreground[CHANNELS] = {0};
+        render_clip(cue_at(SOUND_BACKING, position), position, backing);
+        render_clip(effect, position, foreground);
         for (int channel = 0; channel < CHANNELS; ++channel)
         {
-            int16_t value = sampled_loop.backing.samples[backing_frame * CHANNELS + channel];
-            if (part)
+            int lead = foreground[channel];
+            if (effect && effect->end_frame)
             {
-                const struct SampledTrack* note = &sampled_loop.notes[part - 1];
-                uint64_t note_frame = position - sampled_loop.lead_start;
-                if (note_frame < note->frames)
-                {
-                    int lead = note->samples[note_frame * CHANNELS + channel];
-                    uint64_t remaining = sampled_loop.lead_end - position;
-                    /* Release over the final 64 frames without extending the beat. */
-                    if (remaining <= 64)
-                        lead = lead * ((int)remaining - 1) / 64;
-                    value = mix_sample(value, lead, 0);
-                }
+                uint64_t remaining = cue_end(effect) - position;
+                if (remaining <= 64)
+                    lead = lead * ((int)remaining - 1) / 64;
             }
-            output[i * CHANNELS + channel] = value;
+
+            int mixed = (backing[channel] >> (effect ? backing_shift : 0)) + lead;
+            if (mixed > INT16_MAX)
+                mixed = INT16_MAX;
+            if (mixed < INT16_MIN)
+                mixed = INT16_MIN;
+            output[i * CHANNELS + channel] = (int16_t)mixed;
         }
     }
-    return frames;
 }
 
-static void remember_submitted_notes(uint64_t first, int frames)
+static void remember_effects(uint64_t first, int frames)
 {
     for (int i = 0; i < frames; ++i)
     {
         uint64_t position = first + i;
-        sampled_loop.queued_notes[position % SAMPLED_NOTE_HISTORY] = sample_at_frame(position);
+        const struct SoundPlayerCue* cue = cue_at(SOUND_EFFECT, position);
+        effect_history[position % EFFECT_HISTORY_FRAMES] = cue ? cue->clip : NULL;
     }
 }
 
-int SoundPlayer_start_sampled_loop(const char* backing_path, const char* const* note_paths,
-                                   int note_count, unsigned int beat_frames,
-                                   const char* pcm_device, uint64_t now_ns)
+void SoundPlayer_schedule(enum SoundVoice voice, const struct SoundPlayerCue* cues, int count)
 {
-    if (playback.buffer || sampled_loop.notes || note_count <= 0 || !beat_frames)
-        return 0;
-    if (!load_sampled_track(&sampled_loop.backing, backing_path) ||
-        sampled_loop.backing.frames % beat_frames)
-    {
-        fprintf(stderr, "SoundPlayer requires a beat-aligned backing track in %s\n", backing_path);
-        SoundPlayer_destruct();
-        return 0;
-    }
-    sampled_loop.notes = calloc(note_count, sizeof(*sampled_loop.notes));
-    if (!sampled_loop.notes)
-    {
-        SoundPlayer_destruct();
-        return 0;
-    }
-    sampled_loop.note_count = note_count;
-    for (int i = 0; i < note_count; ++i)
-    {
-        if (!load_sampled_track(&sampled_loop.notes[i], note_paths[i]) ||
-            sampled_loop.notes[i].frames < beat_frames)
-        {
-            fprintf(stderr, "SoundPlayer requires at least one beat in %s\n", note_paths[i]);
-            SoundPlayer_destruct();
-            return 0;
-        }
-    }
-    if (!open_playback(pcm_device, SAMPLED_LATENCY_US, now_ns))
-    {
-        SoundPlayer_destruct();
-        return 0;
-    }
-    sampled_loop.ready = 1;
-    return 1;
-}
-
-uint64_t SoundPlayer_next_sampled_frame(void)
-{
-    return playback.frames_written;
-}
-
-void SoundPlayer_trigger_sample(int note_index, uint64_t start_frame, uint64_t end_frame)
-{
-    if (!sampled_loop.ready || note_index < 0 || note_index >= sampled_loop.note_count)
-        return;
-    sampled_loop.note_index = note_index;
-    sampled_loop.lead_start = start_frame;
-    sampled_loop.lead_end = end_frame;
+    voices[voice].cues = cues;
+    voices[voice].count = count;
     /* The next block is rendered again from the first unsubmitted frame. */
     playback.pending_frames = 0;
     playback.pending_offset = 0;
 }
 
-int SoundPlayer_play_sampled_loop(uint64_t now_ns)
+void SoundPlayer_play(enum SoundVoice voice, SoundClip* clip, int loop)
 {
-    if (!sampled_loop.ready)
-        return -1;
-    if (!refill_playback(now_ns, render_sampled_audio, remember_submitted_notes))
-    {
-        sampled_loop.ready = 0;
-        close_playback(0);
-        return -1;
-    }
+    struct SoundPlayerCue* cue = &voices[voice].immediate;
+    *cue = (struct SoundPlayerCue){clip, SoundPlayer_next_frame(), 0, loop};
+    SoundPlayer_schedule(voice, cue, clip ? 1 : 0);
+}
 
-    int queued = playback.queued_frames;
-    if (queued <= 0 || (uint64_t)queued > playback.frames_written || queued > SAMPLED_NOTE_HISTORY)
+void SoundPlayer_set_effect_backing_shift(unsigned int shift)
+{
+    backing_shift = shift < 15 ? shift : 15;
+}
+
+uint64_t SoundPlayer_audible_frame(void)
+{
+    uint64_t queued = playback.queued_frames;
+    return queued < playback.frames_written ? playback.frames_written - queued : 0;
+}
+
+uint64_t SoundPlayer_next_frame(void)
+{
+    return playback.frames_written;
+}
+
+int SoundPlayer_voice_playing(enum SoundVoice voice)
+{
+    if (!playback.buffer || !voices[voice].count)
         return 0;
-    uint64_t audible = playback.frames_written - queued;
-    return sampled_loop.queued_notes[audible % SAMPLED_NOTE_HISTORY];
+    const struct SoundPlayerCue* last = &voices[voice].cues[voices[voice].count - 1];
+    return last->clip && SoundPlayer_audible_frame() < cue_end(last);
+}
+
+uint64_t SoundPlayer_played_frames(enum SoundVoice voice)
+{
+    uint64_t audible = SoundPlayer_audible_frame();
+    const struct Voice* track = &voices[voice];
+    for (int i = track->count - 1; i >= 0; --i)
+    {
+        const struct SoundPlayerCue* cue = &track->cues[i];
+        if (audible >= cue->start_frame)
+        {
+            uint64_t end = cue_end(cue);
+            return (audible < end ? audible : end) - cue->start_frame;
+        }
+    }
+    return 0;
+}
+
+SoundClip* SoundPlayer_audible_effect(void)
+{
+    int queued = playback.queued_frames;
+    if (queued <= 0 || (uint64_t)queued > playback.frames_written || queued > EFFECT_HISTORY_FRAMES)
+        return NULL;
+    return effect_history[SoundPlayer_audible_frame() % EFFECT_HISTORY_FRAMES];
+}
+
+void SoundPlayer_destruct(void)
+{
+    close_playback();
+    memset(voices, 0, sizeof(voices));
+    memset(effect_history, 0, sizeof(effect_history));
+    backing_shift = 0;
+    while (clips)
+    {
+        SoundClip* clip = clips;
+        clips = clip->next;
+        fclose(clip->file);
+        free(clip->path);
+        free(clip);
+    }
 }

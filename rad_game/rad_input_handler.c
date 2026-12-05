@@ -18,6 +18,7 @@
 
 #include "common_source.h"
 #include "rad_game_source.h"
+#include "sound_player.h"
 #include "rad_input_handler.h"
 #include "controller.h"
 
@@ -81,8 +82,8 @@ static void Player_time_offset_inc(int player_index)
 {
     (void)player_index;
 #ifdef TUNE_FREQ
-    rad_game_songs.time_offset += 5000;
-    printf("Time offset increased to %li us\n", rad_game_songs.time_offset);
+    rad_game_songs.offset_frames += (SOUND_PLAYER_SAMPLE_RATE + 100) / 200;
+    printf("Time offset increased to %.2f ms\n", rad_game_songs.offset_frames * 1000.0 / SOUND_PLAYER_SAMPLE_RATE);
 #endif
 }
 
@@ -90,8 +91,8 @@ static void Player_time_offset_dec(int player_index)
 {
     (void)player_index;
 #ifdef TUNE_FREQ
-    rad_game_songs.time_offset -= 5000;
-    printf("Time offset decreased to %li us\n", rad_game_songs.time_offset);
+    rad_game_songs.offset_frames -= (SOUND_PLAYER_SAMPLE_RATE + 100) / 200;
+    printf("Time offset decreased to %.2f ms\n", rad_game_songs.offset_frames * 1000.0 / SOUND_PLAYER_SAMPLE_RATE);
 #endif
 }
 

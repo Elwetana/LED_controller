@@ -3,7 +3,7 @@ songs 8
 #each song definition starts with filename
 # song 0
 GodRestYeMerryGentlemen.wav
-#followed by list of bpms and their timestamps (in ms), the first row is number of bmps in the list, time offset in ms and time signature 
+#followed by list of BPMs and their timestamps (in us), the first row is number of bmps in the list, time offset in ms and time signature
 # bmp's detected by https://getsongbpm.com/tools/audio
 # -100ms 4
 1 -100 4

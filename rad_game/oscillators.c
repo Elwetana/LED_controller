@@ -38,7 +38,6 @@ static struct
     long cur_beat;
     int led0_color_index;
     double points; //actual points are 9'999'900 * points / n_beats
-    enum ESoundEffects new_effect;  //!< should we start playing a new effect?
     double decay;
     const double S_coeff_threshold;
     const double out_of_sync_decay; //!< how much will out of sync oscillator decay per each beat
@@ -74,7 +73,6 @@ static void Oscillators_clear()
             oscillators.delays[led] = 0.0;
         }
     }
-    oscillators.new_effect = SE_N_EFFECTS;
     oscillators.cur_beat = -1;
     oscillators.points = 0;
     oscillators.led0_color_index = 0;
@@ -469,7 +467,7 @@ void RGM_Oscillators_player_hit(int player_index, enum ERAD_COLOURS colour)
         }
         if (same_beat > 1)
         {
-            oscillators.new_effect = (enum ESoundEffects)(SE_Reward01 + same_beat - 1);
+            RadGame_play_effect((enum RadEffect)(RAD_REWARD_1 + same_beat - 1));
         }
         osc_players.last_strike_beat[player_index] = oscillators.cur_beat;
     }
@@ -580,14 +578,14 @@ void RGM_Oscillators_clear()
 int RGM_Oscillators_update_leds(ws2811_t* ledstrip)
 {
     static double completed = 0;
-    long time_pos = SoundPlayer_play(oscillators.new_effect);
-    if (time_pos == -1)
+    if (!SoundPlayer_voice_playing(SOUND_BACKING))
     {
         long score = 9999900 * oscillators.points / oscillators.cur_beat;
         RadGameLevel_level_finished(score);
+        return 1;
     }
     //else -- check if bpm freq had not changed
-    RadGameSong_update_freq(time_pos);
+    RadGameSong_update_freq(SoundPlayer_played_frames(SOUND_BACKING));
     double in_sync = Oscillators_update_and_count();
     if (in_sync > -1)
     {
@@ -602,7 +600,6 @@ int RGM_Oscillators_update_leds(ws2811_t* ledstrip)
 
     Players_update();
     Players_render(ledstrip);
-    oscillators.new_effect = SE_N_EFFECTS;
 
     return 1;
 }
@@ -669,16 +666,16 @@ void RGM_GameWon_clear()
     GameWon_clear_leds();
     Players_init();
     GameMode_set_state(1);
-    SoundPlayer_play(SE_WinGame);
+    RadGame_play_effect(RAD_WIN_GAME);
 }
 
 int RGM_GameWon_update_leds(ws2811_t* ledstrip)
 {
     const double blink_fq = 2; //Hz
     int st = GameMode_get_state();
-    long t = SoundPlayer_play(SE_N_EFFECTS);
+    int playing = SoundPlayer_voice_playing(st == 1 ? SOUND_EFFECT : SOUND_BACKING);
     double sinft = fabs(cos(2 * M_PI * blink_fq * RadGameSource_time_from_start_seconds()));
-    if (t != -1) //stil playing
+    if (playing)
     {
         switch (st)
         {
@@ -689,6 +686,7 @@ int RGM_GameWon_update_leds(ws2811_t* ledstrip)
             GameWon_set_colour(ledstrip, 0x0);
             break;
         case 3: //random song
+            RadGameSong_update_freq(SoundPlayer_played_frames(SOUND_BACKING));
             oscillators.cur_beat = (long)(rad_game_songs.current_beat);
             Oscillators_render(ledstrip, 1, 1);
             break;
@@ -696,13 +694,13 @@ int RGM_GameWon_update_leds(ws2811_t* ledstrip)
             break;
         }
     }
-    if (t == -1) //playing ended, switch to new state
+    if (!playing)
     {
         switch (st)
         {
         case 1: //start secret message
         case 3:
-            SoundPlayer_start("sound/secret_message.wav");
+            SoundPlayer_play(SOUND_BACKING, SoundPlayer_load_clip("sound/secret_message.wav"), 0);
             GameMode_set_state(2);
             break;
         case 2: //start random song

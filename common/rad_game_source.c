@@ -178,42 +178,56 @@ void RadGameLevel_score_finished()
 
 /****************** Songs *******************/
 
-RadGameSongs rad_game_songs =
+RadGameSongs rad_game_songs;
+
+static const char* const effect_paths[RAD_EFFECT_COUNT] =
 {
-    .time_offset = 0
+    "sound/reward1_1.wav", "sound/rewardnotif2_1.wav", "sound/reward2_2.wav", "sound/rewardnotif3_1.wav",
+    "sound/playerOne.wav", "sound/playerTwo.wav", "sound/playerThree.wav", "sound/playerFour.wav",
+    "sound/get_ready.wav", "sound/press_start.wav", "sound/level_failed.wav",
+    "sound/level_cleared.wav", "sound/you_win.wav"
 };
 
-int RadGameSong_update_freq(long t)
+static SoundClip* rad_effects[RAD_EFFECT_COUNT];
+
+void RadGame_play_effect(enum RadEffect effect)
 {
-    t += rad_game_songs.time_offset;
-    if ((rad_game_songs.current_bpm_index < rad_game_songs.songs[rad_game_songs.current_song].n_bpms - 1) &&
-        (rad_game_songs.songs[rad_game_songs.current_song].bpm_switch[rad_game_songs.current_bpm_index + 1] < t))
-    {
-        printf("Song frequency changed\n");
-        rad_game_songs.current_bpm_index++;
-        rad_game_songs.current_beat += (rad_game_songs.freq * rad_game_songs.songs[rad_game_songs.current_song].bpm_switch[rad_game_songs.current_bpm_index] - 
-            rad_game_songs.freq * rad_game_songs.last_update) / 1e6;
-        rad_game_songs.freq = rad_game_songs.songs[rad_game_songs.current_song].bpms[rad_game_songs.current_bpm_index] / 60.0;
-        rad_game_songs.current_beat += (rad_game_songs.freq * t - 
-            rad_game_songs.freq * rad_game_songs.songs[rad_game_songs.current_song].bpm_switch[rad_game_songs.current_bpm_index]) / 1e6;
-        rad_game_songs.last_update = t;
-        return 1;
-    }
-    rad_game_songs.current_beat += (rad_game_songs.freq * t - rad_game_songs.freq * rad_game_songs.last_update) / 1e6;
-    rad_game_songs.last_update = t;
-    return 0;
+    SoundPlayer_play(SOUND_EFFECT, rad_effects[effect], 0);
 }
 
-static void start_current_song()
+int RadGameSong_update_freq(uint64_t played_frames)
 {
-    double bpm = rad_game_songs.songs[rad_game_songs.current_song].bpms[0];
-    rad_game_songs.freq = bpm / 60.0;
-    rad_game_songs.current_bpm_index = 0;
-    rad_game_songs.current_beat = 0;
-    rad_game_songs.last_update = 0;
-    rad_game_songs.time_offset = rad_game_songs.songs[rad_game_songs.current_song].delay * 1000;
-    SoundPlayer_start(rad_game_songs.songs[rad_game_songs.current_song].filename);
+    const struct RadGameSong* song = &rad_game_songs.songs[rad_game_songs.current_song];
+    int64_t position = (int64_t)played_frames + rad_game_songs.offset_frames;
+    int64_t segment_start = 0;
+    double beats = 0.0;
+    int segment = 0;
+
+    /* Integrate each tempo section on the song's corrected sample timeline. */
+    while (segment + 1 < song->n_bpms && song->bpm_switch_frames[segment + 1] <= position)
+    {
+        int64_t end = song->bpm_switch_frames[segment + 1];
+        beats += (end - segment_start) * song->bpms[segment] / (60.0 * SOUND_PLAYER_SAMPLE_RATE);
+        segment_start = end;
+        segment++;
+    }
+
+    int changed = segment != rad_game_songs.current_bpm_index;
+    rad_game_songs.current_bpm_index = segment;
+    rad_game_songs.freq = song->bpms[segment] / 60.0;
+    rad_game_songs.current_beat = beats +
+        (position - segment_start) * rad_game_songs.freq / SOUND_PLAYER_SAMPLE_RATE;
+    return changed;
 }
+
+static void start_current_song(void)
+{
+    const struct RadGameSong* song = &rad_game_songs.songs[rad_game_songs.current_song];
+    rad_game_songs.offset_frames = song->offset_frames;
+    RadGameSong_update_freq(0);
+    SoundPlayer_play(SOUND_BACKING, SoundPlayer_load_clip(song->filename), 0);
+}
+
 
 void RadGameSong_start_random()
 {
@@ -311,6 +325,7 @@ int RadGameSource_update_leds(int frame, ws2811_t* ledstrip)
 {
     rad_game_source.cur_frame = frame;
     RadInputHandler_process_input();
+    SoundPlayer_update(rad_game_source.basic_source.current_time);
     return current_mode_update_leds(ledstrip);
 }
 
@@ -414,10 +429,12 @@ static void read_songs_config(FILE* config, int n_songs)
             printf("Error reading song config -- probably missing BPM definition for song %s\n", fn);
             exit(-15);
         }
-        n = sscanf(buf, "%i %li %i", &rad_game_songs.songs[song].n_bpms, &rad_game_songs.songs[song].delay, &rad_game_songs.songs[song].signature);
-        if (n != 3) { printf("Error reading n_bmps in R&D game config for level %i\n", song); exit(10); }
+        long offset_ms;
+        n = sscanf(buf, "%i %li %i", &rad_game_songs.songs[song].n_bpms, &offset_ms, &rad_game_songs.songs[song].signature);
+        if (n != 3 || rad_game_songs.songs[song].n_bpms <= 0) { printf("Error reading n_bmps in R&D game config for level %i\n", song); exit(10); }
         rad_game_songs.songs[song].bpms = (double*)malloc(sizeof(double) * rad_game_songs.songs[song].n_bpms);
-        rad_game_songs.songs[song].bpm_switch = (long*)malloc(sizeof(long) * rad_game_songs.songs[song].n_bpms);
+        rad_game_songs.songs[song].offset_frames = llround(offset_ms * (SOUND_PLAYER_SAMPLE_RATE / 1000.0));
+        rad_game_songs.songs[song].bpm_switch_frames = malloc(sizeof(int64_t) * rad_game_songs.songs[song].n_bpms);
         for (int bpm = 0; bpm < rad_game_songs.songs[song].n_bpms; bpm++)
         {
             c = skip_comments_in_config(buf, config);
@@ -426,12 +443,15 @@ static void read_songs_config(FILE* config, int n_songs)
                 printf("Error reading song config -- probably not enough bpm defined for song %s\n", fn);
                 exit(-16);
             }
-            n = sscanf(buf, "%lf %li", &rad_game_songs.songs[song].bpms[bpm], &rad_game_songs.songs[song].bpm_switch[bpm]);
+            long switch_us;
+            n = sscanf(buf, "%lf %li", &rad_game_songs.songs[song].bpms[bpm], &switch_us);
             if (n != 2) 
             { 
                 printf("Error reading n_bmps in R&D game config for level %i\n", song); 
-                exit(-10); 
+                exit(-10);
             }
+            rad_game_songs.songs[song].bpm_switch_frames[bpm] =
+                llround(switch_us * (SOUND_PLAYER_SAMPLE_RATE / 1000000.0));
         }
     }
 }
@@ -515,7 +535,10 @@ void RadGameSource_init(int n_leds, int time_speed, uint64_t current_time)
     rad_game_songs.current_song = 0;
     start_current_song();
     */
-    SoundPlayer_init(20000); //TODO -- this is a parameter visible in led_main
+    SoundPlayer_init(NULL, current_time);
+    SoundPlayer_set_effect_backing_shift(2);
+    for (int i = 0; i < RAD_EFFECT_COUNT; ++i)
+        rad_effects[i] = SoundPlayer_load_clip(effect_paths[i]);
     RGM_Oscillators_init();
     RGM_DDR_init();
     RadGameLevel_score_finished();    
@@ -554,7 +577,8 @@ void RadGameSource_process_message(const char* msg)
             {
                 rad_game_levels.last_level_result = 1;
                 rad_game_levels.cur_level = l;
-                SoundPlayer_stop();
+                SoundPlayer_schedule(SOUND_BACKING, NULL, 0);
+                SoundPlayer_schedule(SOUND_EFFECT, NULL, 0);
                 RadGameLevel_score_finished();
                 printf("RGM Received code: %s, starting level: %i\n", payload, l+1);
                 return;
@@ -574,7 +598,7 @@ void RadGameSource_destruct()
     {
         free(rad_game_songs.songs[i].filename);
         free(rad_game_songs.songs[i].bpms);
-        free(rad_game_songs.songs[i].bpm_switch);
+        free(rad_game_songs.songs[i].bpm_switch_frames);
     }
     free(rad_game_songs.songs);
     free(rad_game_levels.levels);

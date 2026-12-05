@@ -115,4 +115,14 @@ struct Match3Config
 extern const struct Match3Config match3_config;
 
 
+enum Match3Effect
+{
+    M3_EFFECT_FIRE, M3_EFFECT_IMPACT,
+    M3_EFFECT_DING_1, M3_EFFECT_DING_2, M3_EFFECT_DING_3,
+    M3_EFFECT_TICK, M3_EFFECT_FANFARE, M3_EFFECT_COUNT
+};
+
+void Match3Game_play_effect(enum Match3Effect effect);
+
+
 #endif /* __M3_GAME_SOURCE_H__ */

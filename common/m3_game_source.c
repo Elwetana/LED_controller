@@ -247,6 +247,21 @@ double miliseconds_from_start(void)
     return (double)((match3_game_source.basic_source.current_time - match3_game_source.start_time) / 1000l) / 1e3;
 }
 
+static const char* const effect_paths[M3_EFFECT_COUNT] =
+{
+    "sound/m3_bullet_fire.wav", "sound/m3_ball_impact.wav",
+    "sound/m3_jewels_crash_1.wav", "sound/m3_jewels_crash_2.wav", "sound/m3_jewels_crash_3.wav",
+    "sound/m3_tick.wav", "sound/m3_fanfare.wav"
+};
+
+static SoundClip* match3_effects[M3_EFFECT_COUNT];
+
+void Match3Game_play_effect(enum Match3Effect effect)
+{
+    SoundPlayer_play(SOUND_EFFECT, match3_effects[effect], 0);
+}
+
+
 void match3_announce(char* wav, char* message)
 {
     announcement_queue_end = (announcement_queue_end + 1) % C_MAX_ANNOUNCEMENTS;
@@ -257,14 +272,14 @@ void match3_announce(char* wav, char* message)
 
 static void update_announcements(void)
 {
-    int t = SoundPlayer_play(SE_N_EFFECTS);
-    if (t < 0 && (current_announcement < announcement_queue_end || (announcement_queue_end == 0 && current_announcement > 0)))
+    int backing_playing = SoundPlayer_voice_playing(SOUND_BACKING);
+    if (!backing_playing && (current_announcement < announcement_queue_end || (announcement_queue_end == 0 && current_announcement > 0)))
     {
         current_announcement = (current_announcement + 1) % C_MAX_ANNOUNCEMENTS;
-        SoundPlayer_start(announcement_queue[current_announcement]);
+        SoundPlayer_play(SOUND_BACKING, SoundPlayer_load_clip(announcement_queue[current_announcement]), 0);
         is_announcement_in_progress = 1;
     }
-    else if (t < 0)
+    else if (!backing_playing)
     {
         is_announcement_in_progress = 0;
     }
@@ -335,7 +350,7 @@ static void play_phase_init(void)
     }
     match3_game_source.level_phase = M3LP_IN_PROGRESS;
     printf("Starting music\n");
-    SoundPlayer_start_looped("sound/KingdomZumeDeliveranceCE_loop.wav");
+    SoundPlayer_play(SOUND_BACKING, SoundPlayer_load_clip("sound/KingdomZumeDeliveranceCE_loop.wav"), 1);
 }
 
 static void play_phase_update(void)
@@ -381,7 +396,8 @@ static void play_phase_update(void)
     {
         finish_phase(M3GP_PLAY);
         printf("Stopping music\n");
-        SoundPlayer_stop();
+        SoundPlayer_schedule(SOUND_BACKING, NULL, 0);
+        SoundPlayer_schedule(SOUND_EFFECT, NULL, 0);
     }
 }
 
@@ -396,7 +412,7 @@ static void end_phase_init(void)
         break;
     case M3LP_LEVEL_WON:
         match3_announce("winContinue", "You won! Press Start to continue.");
-        SoundPlayer_play(SE_M3_Fanfare);
+        Match3Game_play_effect(M3_EFFECT_FANFARE);
         current_level++;
         if (current_level == MATCH3_N_LEVELS)
         {
@@ -454,6 +470,7 @@ struct
 int Match3GameSource_update_leds(int frame, ws2811_t* ledstrip)
 {
     match3_game_source.cur_frame = frame;
+    SoundPlayer_update(match3_game_source.basic_source.current_time);
     update_announcements();
     phase_definitions[match3_game_source.game_phase].update();
     Match3_Game_render_leds(frame, ledstrip);
@@ -540,7 +557,10 @@ void Match3GameSource_process_message(const char* msg)
 void Match3GameSource_init(int n_leds, int time_speed, uint64_t current_time)
 {
     BasicSource_init(&match3_game_source.basic_source, n_leds, time_speed, source_config.colors[M3_GAME_SOURCE], current_time);
-    SoundPlayer_init(20000);
+    SoundPlayer_init(NULL, current_time);
+    SoundPlayer_set_effect_backing_shift(2);
+    for (int i = 0; i < M3_EFFECT_COUNT; ++i)
+        match3_effects[i] = SoundPlayer_load_clip(effect_paths[i]);
     Match3_InputHandler_init(); // inits the controller
     Match3_Game_init();
 

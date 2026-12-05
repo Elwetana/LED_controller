@@ -60,13 +60,12 @@ int Ready_update_leds(ws2811_t* ledstrip, void (*get_intervals)(int, int*, int*)
     int state = GameMode_get_state();
     if (state == 0)
     {
-        SoundPlayer_play(SE_PressStart);
+        RadGame_play_effect(RAD_PRESS_START);
         GameMode_set_state(1);
     }
     if (state == 1 || state == 3)       //press start to begin or name of the player is playing
     {
-        long n = SoundPlayer_play(SE_N_EFFECTS);
-        if (n == -1)
+        if (!SoundPlayer_voice_playing(SOUND_EFFECT))
         {
             GameMode_clear_current_player();
             GameMode_set_state(2);
@@ -74,7 +73,7 @@ int Ready_update_leds(ws2811_t* ledstrip, void (*get_intervals)(int, int*, int*)
     }
     if(state == 2 && cur_player > -1)   //this is new player highlight
     {
-        SoundPlayer_play(SE_Player1 + cur_player);
+        RadGame_play_effect((enum RadEffect)(RAD_PLAYER_1 + cur_player));
         //we could start updating leds, but it will wait till next frame
         RadGameSource_set_start();
         GameMode_set_state(3);
@@ -96,14 +95,13 @@ int Ready_update_leds(ws2811_t* ledstrip, void (*get_intervals)(int, int*, int*)
         int all_ready = GameMode_get_ready_players(); //this is a bit mask, n_players bits must be set
         if (all_ready == ((1 << rad_game_source.n_players) - 1))
         {
-            SoundPlayer_play(SE_GetReady);
+            RadGame_play_effect(RAD_GET_READY);
             GameMode_set_state(4);
         }
     }
     if(state == 4)                      //let's go is playing
     {
-        long n = SoundPlayer_play(SE_N_EFFECTS);
-        if (n == -1)
+        if (!SoundPlayer_voice_playing(SOUND_EFFECT))
         {
             printf("Everyone is ready to play\n");
             RadGameLevel_ready_finished();
@@ -189,18 +187,14 @@ static int show_score_on_leds(ws2811_t* ledstrip)
 int RGM_Show_Score_update_leds(ws2811_t* ledstrip)
 {
     int right_led = show_score_on_leds(ledstrip);
-    int n;
-    enum ESoundEffects eff;
     switch(GameMode_get_state())
     {
     case 0:
-        eff = (enum ESoundEffects)(SE_Lose + GameMode_get_last_result());
-        SoundPlayer_play(eff);
+        RadGame_play_effect(GameMode_get_last_result() ? RAD_WIN : RAD_LOSE);
         GameMode_set_state(1);
         break;
     case 1:
-        n = SoundPlayer_play(SE_N_EFFECTS);
-        if (n == -1)
+        if (!SoundPlayer_voice_playing(SOUND_EFFECT))
         {
             if (GameMode_get_last_result() == 0)
             {
@@ -208,14 +202,13 @@ int RGM_Show_Score_update_leds(ws2811_t* ledstrip)
             }
             else
             {
-                SoundPlayer_start(GameMode_get_code_wav());
+                SoundPlayer_play(SOUND_BACKING, SoundPlayer_load_clip(GameMode_get_code_wav()), 0);
                 GameMode_set_state(2);
             }
         }
         break;
     case 2:
-        n = SoundPlayer_play(SE_N_EFFECTS);
-        if (n == -1)
+        if (!SoundPlayer_voice_playing(SOUND_BACKING))
         {
             GameMode_set_state(3);
         }

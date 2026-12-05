@@ -19,7 +19,6 @@
 
 #include "colours.h"
 #include "controller.h"
-#include "sound_player.h"
 #include "common_source.h"
 #include "m3_game_source.h"
 #include "m3_field.h"
@@ -476,8 +475,8 @@ static int evaluate_field(const int segment, const int position)
     printf("Segment %i split at position %i, match length %i, jewel type %i\n", segment, pos_end, same_length, type);
     int effect = fmin(same_length - C_MATCH_3_LENGTH, 2);
     printf(ANSI_COLOR_CYAN "DING %i (match found)\n" ANSI_COLOR_RESET, effect);
-    enum ESoundEffects effects[] = { SE_M3_JewelsDing01, SE_M3_JewelsDing02, SE_M3_JewelsDing03 };
-    SoundPlayer_play(effects[effect]);
+    const enum Match3Effect effects[] = { M3_EFFECT_DING_1, M3_EFFECT_DING_2, M3_EFFECT_DING_3 };
+    Match3Game_play_effect(effects[effect]);
     collapse_segment(segment, pos_end, same_length);
     lastCollapseType = type;
     return 1;
@@ -525,7 +524,7 @@ void Field_insert_and_evaluate(const int insert_segment, const int position, jew
     }
     assert(deleting);
     //match3_announce("THUD (bullet into jewel)");
-    SoundPlayer_play(SE_M3_BallImpact);
+    Match3Game_play_effect(M3_EFFECT_IMPACT);
     evaluate_field(insert_segment, position);
     Segments_print_info(insert_segment);
 }
@@ -693,7 +692,7 @@ int Segments_update(void)
     }
     if (last_segment_old_pos != floor(segments[0].shift))
     {
-        SoundPlayer_play(SE_M3_Tick);
+        Match3Game_play_effect(M3_EFFECT_TICK);
     }
 
     //finally, we can check for segments to merge and delete

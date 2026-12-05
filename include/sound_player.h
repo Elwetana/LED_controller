@@ -1,68 +1,45 @@
-#ifndef __SOUND_PLAYER_H__
-#define __SOUND_PLAYER_H__
+#ifndef LED_CONTROLLER_SOUND_PLAYER_H
+#define LED_CONTROLLER_SOUND_PLAYER_H
 
 #include <stdint.h>
 
 #define SOUND_PLAYER_SAMPLE_RATE 44100
 
+typedef struct SoundClip SoundClip;
 
-enum ESoundEffects
+enum SoundVoice
 {
-	SE_Reward01,
-	SE_Reward02,
-	SE_Reward03,
-	SE_Reward04,
-	SE_Player1,
-	SE_Player2,
-	SE_Player3,
-	SE_Player4,
-	SE_GetReady,
-	SE_PressStart,
-	SE_Lose,
-	SE_Win,
-	SE_WinGame,
-	SE_M3_BulletFired,
-	SE_M3_BallImpact,
-	SE_M3_JewelsDing01,
-	SE_M3_JewelsDing02,
-	SE_M3_JewelsDing03,
-	SE_M3_Tick,
-	SE_M3_Fanfare,
-	SE_N_EFFECTS
+    SOUND_BACKING,
+    SOUND_EFFECT,
+    SOUND_VOICE_COUNT
 };
 
-/*!
- * @brief Init hardware and start to play
- * @param samplerate sample per seconds, typicall 44100
- * @param channels mono/stereo, 1 or 2
- * @param frame_time desired length of one update in us
- * @param fileToPlay path to the file to starty playing
+struct SoundPlayerCue
+{
+    SoundClip* clip;
+    uint64_t start_frame;
+    uint64_t end_frame; /* Exclusive. Zero uses the clip's natural end. */
+    int loop;           /* With a zero end frame, loop until replaced. */
+};
+
+/* Clips are cached by path and remain valid until SoundPlayer_destruct. */
+SoundClip* SoundPlayer_load_clip(const char* path);
+uint64_t SoundPlayer_clip_frames(SoundClip* clip);
+int SoundPlayer_init(const char* device, uint64_t now_ns);
+void SoundPlayer_destruct(void);
+int SoundPlayer_update(uint64_t now_ns);
+
+/* Starts on the first frame that has yet to be submitted. */
+void SoundPlayer_play(enum SoundVoice voice, SoundClip* clip, int loop);
+/* Cues are in start-frame order and remain valid until this voice is replaced.
+ * The latest cue replaces the prior cue on the same voice.
  */
-void SoundPlayer_start(char* filename);
-void SoundPlayer_start_looped(char* filename);
+void SoundPlayer_schedule(enum SoundVoice voice, const struct SoundPlayerCue* cues, int count);
+void SoundPlayer_set_effect_backing_shift(unsigned int shift);
+int SoundPlayer_voice_playing(enum SoundVoice voice);
+uint64_t SoundPlayer_played_frames(enum SoundVoice voice);
+SoundClip* SoundPlayer_audible_effect(void);
+uint64_t SoundPlayer_audible_frame(void);
+uint64_t SoundPlayer_next_frame(void);
 
-void SoundPlayer_init(int frame_time);
-
-/*!
- * @brief keep playing the current file
- * @return -1 when nothing is playing, -2 when only effect is playing, elapsed time in track in us 
- */
-long SoundPlayer_play(enum ESoundEffects new_effect);
-enum ESoundEffects SoundPlayer_get_current_effect();
-
-void SoundPlayer_stop();
-
-void SoundPlayer_destruct();
-
-/* Preload a beat-aligned backing loop and lead samples at least one beat long. */
-int SoundPlayer_start_sampled_loop(const char* backing_path, const char* const* note_paths,
-                                   int note_count, unsigned int beat_frames,
-                                   const char* pcm_device, uint64_t now_ns);
-/* The next frame that can accept a trigger, on the loop's absolute sample timeline. */
-uint64_t SoundPlayer_next_sampled_frame(void);
-/* Replace the current lead voice at start_frame. End_frame is exclusive. */
-void SoundPlayer_trigger_sample(int note_index, uint64_t start_frame, uint64_t end_frame);
-/* Return the audible note index plus one, zero for silence, or -1 on playback failure. */
-int SoundPlayer_play_sampled_loop(uint64_t now_ns);
-
-#endif /* __SOUND_PLAYER_H */
+#endif
