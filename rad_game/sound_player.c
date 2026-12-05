@@ -48,7 +48,7 @@ static struct Voice
 } voices[SOUND_VOICE_COUNT];
 
 static unsigned int backing_shift;
-static SoundClip* effect_history[EFFECT_HISTORY_FRAMES];
+static unsigned int effect_history[EFFECT_HISTORY_FRAMES];
 
 static struct
 {
@@ -537,7 +537,7 @@ static void remember_effects(uint64_t first, int frames)
     {
         uint64_t position = first + i;
         const struct SoundPlayerCue* cue = cue_at(SOUND_EFFECT, position);
-        effect_history[position % EFFECT_HISTORY_FRAMES] = cue ? cue->clip : NULL;
+        effect_history[position % EFFECT_HISTORY_FRAMES] = cue ? cue->tag : 0;
     }
 }
 
@@ -553,7 +553,7 @@ void SoundPlayer_schedule(enum SoundVoice voice, const struct SoundPlayerCue* cu
 void SoundPlayer_play(enum SoundVoice voice, SoundClip* clip, int loop)
 {
     struct SoundPlayerCue* cue = &voices[voice].immediate;
-    *cue = (struct SoundPlayerCue){clip, SoundPlayer_next_frame(), 0, loop, 0};
+    *cue = (struct SoundPlayerCue){clip, SoundPlayer_next_frame(), 0, loop, 0, 0};
     SoundPlayer_schedule(voice, cue, clip ? 1 : 0);
 }
 
@@ -597,11 +597,11 @@ uint64_t SoundPlayer_played_frames(enum SoundVoice voice)
     return 0;
 }
 
-SoundClip* SoundPlayer_audible_effect(void)
+unsigned int SoundPlayer_audible_tag(void)
 {
     int queued = playback.queued_frames;
     if (queued <= 0 || (uint64_t)queued > playback.frames_written || queued > EFFECT_HISTORY_FRAMES)
-        return NULL;
+        return 0;
     return effect_history[SoundPlayer_audible_frame() % EFFECT_HISTORY_FRAMES];
 }
 

@@ -14,7 +14,7 @@
 
 enum RoundFields
 {
-    HAS_BACKING = 1, HAS_START = 2, HAS_END = 4, HAS_TOLERANCE = 8, HAS_BPM = 16,
+    HAS_BACKING = 1, HAS_START = 2, HAS_END = 4, HAS_TOLERANCE = 8, HAS_BPM = 16, HAS_PLAYERS = 32,
     REQUIRED_FIELDS = HAS_BACKING | HAS_START | HAS_END | HAS_TOLERANCE | HAS_BPM,
     MAX_ROUNDS = 32
 };
@@ -27,8 +27,6 @@ struct RoundEntry
 
 struct RoundReader
 {
-    const char* const* pitches;
-    int player_count;
     int active;
     int count;
     struct RoundEntry entries[MAX_ROUNDS];
@@ -59,7 +57,7 @@ static uint64_t ms_to_frames(uint64_t ms)
     return (ms * SOUND_PLAYER_SAMPLE_RATE + 500) / 1000;
 }
 
-static int read_note(struct AnimalTalkRound* round, const struct RoundReader* reader, const char* value)
+static int read_note(struct AnimalTalkRound* round, const char* value)
 {
     value = skip_space(value);
     const char* comma = strchr(value, ',');
@@ -70,14 +68,17 @@ static int read_note(struct AnimalTalkRound* round, const struct RoundReader* re
     while (end_pitch > value && isspace((unsigned char)end_pitch[-1]))
         --end_pitch;
     size_t length = end_pitch - value;
-    int player = 0;
-    while (player < reader->player_count &&
-           (strlen(reader->pitches[player]) != length || strncmp(reader->pitches[player], value, length)))
-        ++player;
+    int player = -1;
+    if (length == 2 && value[0] == 'P' && value[1] >= '1' && value[1] < '1' + ANIMAL_TALK_MAX_PLAYERS)
+        player = value[1] - '1';
+    else if (length == 2 && !strncmp(value, "C5", length))
+        player = 0;
+    else if (length == 2 && !strncmp(value, "G5", length))
+        player = 1;
 
     const char* times = comma + 1;
     int offset_ms, duration_ms;
-    if (player == reader->player_count || !read_integer(&times, &offset_ms) || *times++ != ',' ||
+    if (player < 0 || !read_integer(&times, &offset_ms) || *times++ != ',' ||
         !read_integer(&times, &duration_ms) || *times || !duration_ms)
         return 0;
 
@@ -98,6 +99,7 @@ static struct RoundEntry* get_round(struct RoundReader* reader, int number)
         return NULL;
     struct RoundEntry* entry = &reader->entries[reader->count++];
     entry->round.number = number;
+    entry->round.player_count = 2;
     return entry;
 }
 
@@ -127,7 +129,17 @@ static int read_config(void* user, const char* section, const char* name, const 
     struct AnimalTalkRound* round = &entry->round;
 
     if (!strcmp(name, "note"))
-        return read_note(round, reader, value);
+        return read_note(round, value);
+    if (!strcmp(name, "players"))
+    {
+        int count;
+        if ((entry->fields & HAS_PLAYERS) || !read_integer(&value, &count) || *value ||
+            count < 2 || count > ANIMAL_TALK_MAX_PLAYERS)
+            return 0;
+        entry->fields |= HAS_PLAYERS;
+        round->player_count = count;
+        return 1;
+    }
     if (!strcmp(name, "backing"))
     {
         size_t length = strlen(value);
@@ -182,7 +194,7 @@ static int read_config(void* user, const char* section, const char* name, const 
 static int validate_round(struct RoundEntry* entry)
 {
     struct AnimalTalkRound* round = &entry->round;
-    if (entry->fields != REQUIRED_FIELDS || !round->note_count || round->start_frame >= round->end_frame)
+    if ((entry->fields & REQUIRED_FIELDS) != REQUIRED_FIELDS || !round->note_count || round->start_frame >= round->end_frame)
     {
         fprintf(stderr, "Animal Talk config: round.%d requires a backing, valid start/end, tolerance, BPM and notes\n",
                 round->number);
@@ -191,9 +203,17 @@ static int validate_round(struct RoundEntry* entry)
 
     uint64_t duration = round->end_frame - round->start_frame;
     uint64_t previous_end = 0;
+    unsigned int roles = 0;
     for (int i = 0; i < round->note_count; ++i)
     {
         struct AnimalTalkNote* note = &round->notes[i];
+        if (note->player >= round->player_count)
+        {
+            fprintf(stderr, "Animal Talk config: round.%d note %d has a role outside its player count\n",
+                    round->number, i + 1);
+            return 0;
+        }
+        roles |= 1u << note->player;
         uint64_t end = note->offset_frames + note->duration_frames;
         /* Independent rounding of WAV endpoints can shorten an excerpt by one frame. */
         if (end == duration + 1)
@@ -209,11 +229,15 @@ static int validate_round(struct RoundEntry* entry)
         }
         previous_end = end;
     }
+    if (roles != (1u << round->player_count) - 1)
+    {
+        fprintf(stderr, "Animal Talk config: round.%d needs a note for every player\n", round->number);
+        return 0;
+    }
     return 1;
 }
 
-int AnimalTalk_load_round(const char* path, const char* const* pitches, int player_count,
-                          struct AnimalTalkRound* selected)
+int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRound* rounds)
 {
     FILE* file = fopen(path, "r");
 #ifndef __linux__
@@ -237,8 +261,6 @@ int AnimalTalk_load_round(const char* path, const char* const* pitches, int play
         fclose(file);
         return 0;
     }
-    reader->pitches = pitches;
-    reader->player_count = player_count;
     int error = ini_parse_file(file, read_config, reader);
     fclose(file);
     if (error)
@@ -257,11 +279,11 @@ int AnimalTalk_load_round(const char* path, const char* const* pitches, int play
             free(reader);
             return 0;
         }
-        if (entry->round.number == reader->active || (!reader->active && i == 0))
-        {
-            *selected = entry->round;
+        int count = entry->round.player_count;
+        if (!rounds[count].number || entry->round.number == reader->active)
+            rounds[count] = entry->round;
+        if (entry->round.number == reader->active || !reader->active)
             found = 1;
-        }
     }
     if (!found)
         fprintf(stderr, "Animal Talk config: no playable definition for round %d\n", reader->active);

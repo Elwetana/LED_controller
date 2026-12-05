@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="..\game\callbacks.c">
@@ -127,8 +127,11 @@
     <ClCompile Include="..\common\m3_game_source.c">
       <Filter>SourceCommon</Filter>
     </ClCompile>
-    <ClCompile Include="..\common\animal_talk_rounds.c">
-      <Filter>Games</Filter>
+    <ClCompile Include="..\animal_talk\animal_talk_vocabulary.c">
+      <Filter>Animal Talk</Filter>
+    </ClCompile>
+    <ClCompile Include="..\animal_talk\animal_talk_rounds.c">
+      <Filter>Animal Talk</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -270,12 +273,21 @@
     <ClInclude Include="..\include\animal_talk_source.h">
       <Filter>Include</Filter>
     </ClInclude>
+    <ClInclude Include="..\include\animal_talk_vocabulary.h">
+      <Filter>Include</Filter>
+    </ClInclude>
     <ClInclude Include="..\include\animal_talk_rounds.h">
       <Filter>Include</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <None Include="config.ini" />
+    <None Include="..\animal_talk\rounds.ini">
+      <Filter>Animal Talk</Filter>
+    </None>
+    <None Include="..\animal_talk\vocabulary.ini">
+      <Filter>Animal Talk</Filter>
+    </None>
     <None Include="packages.config" />
   </ItemGroup>
   <ItemGroup>
@@ -289,6 +301,9 @@
     </Filter>
     <Filter Include="SourceCommon">
       <UniqueIdentifier>{baeda5ca-a483-421c-898f-da9972c0c3c5}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Animal Talk">
+      <UniqueIdentifier>{BE5E2FC1-D985-4BA2-9A2B-F4497C581573}</UniqueIdentifier>
     </Filter>
     <Filter Include="Games">
       <UniqueIdentifier>{c24d9c38-a24d-454d-9c61-f98dd88ab5d6}</UniqueIdentifier>

@@ -21,6 +21,7 @@ struct SoundPlayerCue
     uint64_t end_frame; /* Exclusive. Zero uses the clip's natural end. */
     int loop;           /* With a zero end frame, loop until replaced. */
     uint64_t clip_start_frame; /* Source frame in the normalized clip. */
+    unsigned int tag; /* Caller-defined effect ID. Zero leaves the cue untagged. */
 };
 
 /* Clips are cached by path and remain valid until SoundPlayer_destruct. */
@@ -39,7 +40,8 @@ void SoundPlayer_schedule(enum SoundVoice voice, const struct SoundPlayerCue* cu
 void SoundPlayer_set_effect_backing_shift(unsigned int shift);
 int SoundPlayer_voice_playing(enum SoundVoice voice);
 uint64_t SoundPlayer_played_frames(enum SoundVoice voice);
-SoundClip* SoundPlayer_audible_effect(void);
+/* Returns the effect tag at the playback position, or zero when no tag is audible. */
+unsigned int SoundPlayer_audible_tag(void);
 uint64_t SoundPlayer_audible_frame(void);
 uint64_t SoundPlayer_next_frame(void);
 

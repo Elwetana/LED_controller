@@ -1,9 +1,9 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.10 — configurable musical rounds
+**Version:** 0.16 — Animal Talk project layout
 
 **Date:** 2026-12-05  
-**Status:** Design agreed in principle; M1 live-tested, M2 ready for a two-player tree playtest
+**Status:** M1 and two-player M2 tested on the tree. The sample Show, Teach and Vocabulary flow is implemented.
 
 **Intended repository location:** `LED_controller/docs/Christmas2026.md`
 
@@ -47,7 +47,9 @@ The group learns words by successfully reproducing short musical phrases. Each s
 
 **Agreed:** Showing is not gated by musical success; players can revisit the clue as often as useful. A lesson rewards new information rather than access to the clue itself. No mandatory order of learning is required. The group may leave to search before all words have been learned.
 
-**Proposed:** One active tree activity at a time; requests during a presentation/lesson receive an explicit busy status rather than cutting it off. A successful lesson picks an unrevealed word that occurs in the vocabulary (not necessarily in the message itself), without replacement. Random order is a reasonable starting point. On failure, permit another demonstration and retry with no loss of previously earned words. Once all required words are revealed, Teaching can indicate completion; Showing and Vocabulary remain available.
+**Agreed:** A successful Teach lesson draws uniformly at random from the unlearned vocabulary. Words outside the clue are eligible. Once a word is revealed, it is added to the shared vocabulary and removed from future draws.
+
+**Proposed:** Allow one active tree activity at a time and return an explicit busy status for competing requests. On failure, allow another demonstration and retry. Once all words are learned, Teaching can indicate completion. Showing and Vocabulary remain available.
 
 The approximate desired experience is a social Christmas activity potentially lasting around half an hour, not a rigid timed game. Actual duration will depend on the music, retries, repeated readings and discussion. There is no countdown to the physical search.
 
@@ -63,11 +65,12 @@ The sign meanings should be taught explicitly using spoken Czech glosses. The in
 
 ### 3.2 Encoding
 
-**Agreed direction:** Reserve a palette of approximately six distinguishable colours for language. A sign consists of a pair of colours; the whole chain shows one colour at a time. The rhythm palette is separately chosen and may contain different shades/hues. It need not share the language's colour budget.
+**Agreed:** Each word has an unordered pair of colour names. The `[colours]` section maps those names to RGB values. Each vocabulary entry refers to its two colour names and the recording of its spoken gloss. The language palette is chosen separately from the rhythm palette. Approximately six distinguishable language colours give up to 21 distinct unordered pairs.
 
-**Proposed encoding:** Ignore the order of the two colours. Six same-colour pairs plus fifteen mixed pairs give 21 distinct concept signs. A same-colour pair can be a solid colour; a mixed pair can be displayed as alternating patches (say 10 LEDs long) of two colours. This is the preferred starting point, not yet a finalized transmission format. The alternative ordered-pair scheme gives 36 signs, but demands reliable reading of order. An alphabet (including a reduced alphabet) was discussed and remains a possible separate puzzle design, not the current main language design.
+A mixed pair is displayed as alternating blocks along the LED chain, with both colours visible at once. A repeated colour fills the entire chain. Every sign is displayed for the same duration.
 
-**Open:** exact colours, RGB values, brightness, pair ordering, alternation rate, total sign duration, dark gaps, phrase boundaries, and whether a whole message loops or plays once per request. Test the readability on the actual LEDs from ordinary viewing positions. Keep the timing independent of how fast a phone renders an animation.
+**Open:** exact colours, RGB values, brightness, block length, sign duration, dark gaps, phrase boundaries, and whether a whole message loops or plays once per request. Test the blocks from ordinary viewing positions on the tree. The controller owns sign timing.
+
 
 ### 3.3 Word revelation
 
@@ -104,7 +107,9 @@ The tree demonstrates a short melody with a whole-tree colour accompanying every
 
 **Proposed:** Use roughly half a dozen events for an introductory phrase, longer phrases as needed for larger groups. Prefer stable assignments across lessons where musical material permits, or explain and audition new assignments before a lesson. The requesting player may have an additional coordination role (e.g. initiating a replay or confirming readiness) while still playing their own notes. Do not make a conductor-only player sit out.
 
-**Open:** expected group size and upper bound, late joining/disconnection policy, persistence of assignments between phrases, and whether the requester has a special role at all. These determine the feasible pitch/colour allocation strategy.
+**Agreed:** Plan for 3–6 players.
+
+**Open:** late joining and disconnection policy, persistence of assignments between phrases, and the lead player role in the full game.
 
 ### 4.2 Lesson phases
 
@@ -247,15 +252,38 @@ Each phone has one note and colour. Players can try their notes with the backing
 
 The demonstration and response both start with four metronome ticks and use the same excerpt of the backing. The default round uses the opening bar at 120 BPM and demonstrates C5, G5, C5, and a rest. The controller schedules the backing and cues in audio frames, ignores inputs during the demonstration and count-in, and measures accepted response taps against the estimated audible sample position.
 
-The default round uses a provisional 150 ms matching window around each expected onset. The browser console logs each scored tap and one report per round, with matched, missed, and extra notes plus signed timing offsets in milliseconds. There is no success threshold in this prototype. The tree and speaker installation still need a two-player M2 playtest.
+The default round uses a provisional 150 ms matching window around each expected onset. The browser console logs each scored tap and one report per round, with matched, missed, and extra notes. Matched taps include their signed error from the expected onset. Extra taps include the pitch and time from the start of the response backing. The round report retains the first 64 extra-tap details and counts all extras. There is no success threshold in this prototype. The two-player M2 flow has been tested on the tree.
 
-The controller reads [rounds.ini](../sound/animal_talk/rounds.ini) each time Animal Talk starts. The `[animal_talk]` section selects a numbered round. Switch away and back to apply edits without rebuilding. Each round sets its WAV path, start and end within the WAV in milliseconds, timing tolerance in milliseconds, and BPM for the count-in and live note cutoffs. The note entries give the pitch, the onset in milliseconds from the start of the excerpt, and the demonstration duration in milliseconds. Use C5 and G5 for the current two players. Keep the notes in chronological order and within the excerpt. Response taps continue to sound through the end of their current beat.
+The controller reads [rounds.ini](../animal_talk/rounds.ini) each time Animal Talk starts. The `[animal_talk]` section selects a numbered round. Switch away and back to apply edits without rebuilding. Each round sets a backing WAV path relative to the controller working directory, start and end within the WAV in milliseconds, timing tolerance in milliseconds, and BPM for the count-in and live note cutoffs. The note entries give the pitch, the onset in milliseconds from the start of the excerpt, and the demonstration duration in milliseconds. Use C5 and G5 for the current two players. Keep the notes in chronological order and within the excerpt. Response taps continue to sound through the end of their current beat.
 
 Rounds 1 and 2 use the first and second bars of the same WAV. The round report's `config_round` field identifies the selected definition, and the report includes its configured tolerance in milliseconds.
 
 ### M3 — Language and integrated activity
 
 Implement Showing, Teaching, shared vocabulary, word reveal, and the private configuration boundary. Test with a dummy clue. Verify no premature reveal, no duplicate learned word, no lost shared state during ordinary reconnection, no overlapping incompatible tree activities, and no answer checker or automatic clue translation. Test the real palette/sign readability and phrase grouping on the tree. Decide persistence and reset behavior before deployment.
+
+#### M3 implementation
+
+**Show** plays the sample clue once, silently. Any joined player can request it when idle. **Teach** starts a music lesson led by the requester. The lead can play or repeat the demonstration, start the reply, retry after a miss, or end the lesson while waiting. The sample has a chart for each group size from three to six and retains the two-player prototype. A round with `players = N` uses role names `P1` through `PN`; every role needs at least one note. The configured round is preferred for its group size. The first chart for each other size is used. A player joining during a lesson can take part in the next one.
+
+The provisional success rule requires a match for every expected note within the configured timing window. Extra taps are reported in the browser console. On success the tree draws one unlearned word, displays its sign, plays its Czech WAV, and displays the sign again. All joined phones can open **Vocabulary** to see the learned signs and glosses. Learned words survive phone reconnection and reset when the Animal Talk source is re-entered or the controller restarts. After every word has been learned, Show and Vocabulary remain available.
+
+The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample palette, words and clue. The four settings below reload when Animal Talk is re-entered.
+
+| Setting in `[display]` | Sample | Meaning |
+|---|---:|---|
+| `block_length` | 10 | LEDs per alternating colour block |
+| `sign_ms` | 1000 | Duration of each sign display |
+| `word_gap_ms` | 250 | Dark pause between words in one clue part and on either side of the spoken gloss |
+| `part_gap_ms` | 750 | Dark pause between clue parts |
+
+Use a UTF-8 vocabulary INI. Each word line gives its identifier, a WAV path relative to the INI, two palette names, and an optional written gloss for the phones. Colour values use `0xRRGGBB`. Each `[part]` begins with its zero-based `order` and lists its word IDs in reading order. To use private content, point the controller service's `ANIMAL_TALK_VOCABULARY` environment variable at the private INI and place its WAV files alongside it. The controller sends only learned entries to the HTTP server.
+
+#### Tuning the palettes on the tree
+
+The unlinked `/animal_talk_calibration.html` page reads the active rhythm and language palettes from the controller. Start Animal Talk on the tree and open the page directly. The palettes load when the page opens. Press a swatch to light the strip in that colour, or use the custom controls to compare two colours in alternating blocks. The previews use the configured block length, run for five seconds and can be stopped or replaced. Show and Teach are available again once the preview ends. Calibration requests cannot replace a clue, reveal or lesson.
+
+Preview values are temporary. To keep a colour, copy its `0xRRGGBB` value to the active vocabulary INI. Use `[rhythm_colours]` for the musical BLUE, RED and GOLD and `[colours]` for the language palette. Older configs default to the original rhythm colours. Re-enter Animal Talk to reload the file.
 
 ### M4 — Content and final playtest
 
@@ -266,11 +294,11 @@ Prepare the selected repertoire, voice cues, final private vocabulary and crypti
 | Topic | Question / decision needed |
 |---|---|
 | Hardware | Pi model, OS, audio connection/backend, LED frame cadence and concurrent audio compatibility |
-| Participants | Typical and maximum number; assignment stability; late joining and dropouts; requester role |
+| Participants | Assignment stability for 3–6 players, late joining and dropouts, requester role |
 | Repertoire | Familiar excerpts vs original pieces, keys/tempo/durations, number of phrases and how selection adapts to group size |
 | Lead sound | Fuller pleasant timbre, sample attack/release, backing arrangement, loudness/headroom |
 | Rhythm palette | Actual distinguishable colours/shades, number, brightness, how to present identity on phones |
-| Language palette | Exact six colours, ordered/unordered choice, sign and phrase timing, repeated transmissions |
+| Language palette | Exact colours, block length, shared sign duration, phrase timing, repeated transmissions |
 | Response semantics | Tap vs hold, automatic note duration for right/wrong inputs, simultaneous events and LED arbitration |
 | Timing / scoring | Clock source, compensation, tolerance, quantization (if any), mismatch feedback, retry rules |
 | Protocol | Browser transport and controller feedback, session identifiers, busy/ready semantics and state recovery |
@@ -300,3 +328,9 @@ When revising this document, increment the version/date, record substantive chan
 | 0.8 | 2026-12-05 | Moved Animal Talk tap diagnostics and round reports to the browser console. |
 | 0.9 | 2026-12-05 | Gave the demonstration the same count-in as the response and made practice available between rounds. |
 | 0.10 | 2026-12-05 | Moved the musical rounds and tolerance to INI and added a second excerpt from the same backing WAV. |
+| 0.11 | 2026-12-05 | Added pitch and response-relative timing to extra-tap debug reports. |
+| 0.12 | 2026-12-05 | Recorded the 3–6 player range, random vocabulary draws, and equal-duration signs made from unordered colour pairs. |
+| 0.13 | 2026-12-05 | Added the sample Show, Teach and Vocabulary flow, configurable sign timing and charts for groups of three to six. |
+| 0.14 | 2026-12-05 | Added on-tree calibration for both palettes and moved the rhythm RGB values into the optional vocabulary INI section. |
+| 0.15 | 2026-12-05 | Removed the calibration key and service setup. The unlinked page loads directly. |
+| 0.16 | 2026-12-05 | Moved the Animal Talk game logic and INI files into the top-level `animal_talk` folder. |
