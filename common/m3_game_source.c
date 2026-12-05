@@ -551,6 +551,7 @@ void Match3GameSource_init(int n_leds, int time_speed, uint64_t current_time)
 
 void Match3GameSource_destruct()
 {
+    SoundPlayer_destruct();
     Match3_Game_destruct();
     Field_destruct();
 }

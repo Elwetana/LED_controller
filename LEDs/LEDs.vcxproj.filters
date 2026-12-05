@@ -46,9 +46,6 @@
     <ClCompile Include="..\m3_game\m3_game.c">
       <Filter>Games</Filter>
     </ClCompile>
-    <ClCompile Include="..\m3_game_source.c">
-      <Filter>Games</Filter>
-    </ClCompile>
     <ClCompile Include="..\m3_game\m3_input_handler.c">
       <Filter>Games</Filter>
     </ClCompile>
@@ -122,6 +119,12 @@
       <Filter>SourceCommon</Filter>
     </ClCompile>
     <ClCompile Include="..\common\xmas_source.c">
+      <Filter>SourceCommon</Filter>
+    </ClCompile>
+    <ClCompile Include="..\common\animal_talk_source.c">
+      <Filter>SourceCommon</Filter>
+    </ClCompile>
+    <ClCompile Include="..\common\m3_game_source.c">
       <Filter>SourceCommon</Filter>
     </ClCompile>
   </ItemGroup>
@@ -259,6 +262,9 @@
       <Filter>Include</Filter>
     </ClInclude>
     <ClInclude Include="..\include\base64.h">
+      <Filter>Include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\animal_talk_source.h">
       <Filter>Include</Filter>
     </ClInclude>
   </ItemGroup>

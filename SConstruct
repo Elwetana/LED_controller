@@ -43,6 +43,7 @@ srcs = Split('''
     m3_game/m3_players.c
     m3_game/m3_bullets.c
     common/paint_source.c
+    common/animal_talk_source.c
 ''')
 
 

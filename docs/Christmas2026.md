@@ -1,0 +1,284 @@
+# Christmas LEDs 2026 — Game design and implementation brief
+
+**Version:** 0.6 — Animal Talk command and controls  
+**Date:** 2026-12-05  
+**Status:** Design agreed in principle; M1 implemented with isolated playback tests, live tree testing pending  
+**Intended repository location:** `LED_controller/docs/Christmas2026.md`
+
+This document captures the design discussion for the 2026 Christmas tree activity and the starting point for development. It is not a description of implemented functionality. Items marked **Agreed** express current design decisions; **Proposed** items are starting points to test; **Open** items require further discussion or measurements. Do not silently promote proposals to requirements.
+
+## 1. Purpose and design rationale
+
+The Christmas tree has an individually addressable LED chain controlled by a Raspberry Pi. Each year a new activity has ultimately revealed a clue leading to a hidden present or presents. This year's activity combines a cooperative musical exercise with learning a small visual language and interpreting a location riddle.
+
+The tree is the primary shared display, not a peripheral effect of a browser game. Phones replace wired game controllers and serve as input devices and reference aids. The activity must be enjoyable for a mixed group of players, including people with no musical training.
+
+### Lessons from previous years (reported by the owner)
+
+- **Shooter:** difficult to follow because the chain wraps around the tree, no viewpoint reveals the entire playing field, and abstract layers were not visibly represented. Missing sound cues made understanding events harder.
+- **Rhythm'n'Dance:** worked better than its apparent complexity suggests. A catchy soundtrack helped sustain enjoyment through imperfect attempts; tasks were intended not to require seeing the entire chain.
+- **Match 3 / Zuma / Bejewelled:** successful cooperative roles and music, but even here players often lost track of their own position on the chain.
+- **Painter:** intended as a relaxing optional activity rather than a game. Large changes to the chain were particularly clear. Participation was limited; possible contributors include interface complexity, lack of an anticipated reward, and the difference between the phone's sRGB representation and the actual LED colour gamut. The relative importance of these causes is unknown.
+
+### Agreed design principles
+
+1. Most of the time the whole chain displays the same colour. Any visible section of the tree should convey the relevant visual information.
+2. Do not require finding or tracking an individual LED, cursor, or spatial playing field.
+3. Sound is an integral part of interaction and enjoyment, not merely a success/failure effect.
+4. Use only colour distinctions validated on the real tree; screen colours are reference labels, not a calibrated simulation.
+5. The group should have reasons to communicate, help one another, and share discoveries. Individual musical expertise is not required of every player.
+6. The game itself must not depend on entering a final password or receiving online verification of the hiding place. Physical exploration is the conclusion; a wrong first guess is acceptable.
+7. Preserve existing games and effects. Avoid unrelated refactoring unless needed and explicitly agreed.
+
+## 2. Overall activity
+
+**Agreed:** The tree has a secret message expressed in a small vocabulary of visual concept signs. Players can ask it to **Show** the message at any time when idle, or to **Teach** them a new word. The meaning of the complete message is never automatically translated by the game.
+
+The group learns words by successfully reproducing short musical phrases. Each successful lesson reveals one previously unknown word. Everyone can consult a shared **Vocabulary** tab on their phones. They decide when they know enough to investigate a possible hiding place.
+
+| Action | Tree / audio response | Phone behavior |
+|---|---|---|
+| Join | No interruption to current activity | Identify player and show assigned musical colour/pitch when available |
+| Showing | Transmit the entire clue as a sequence of visual word signs, with no spoken translation | Request display; consult vocabulary |
+| Teaching | Demonstrate a musical phrase, accept a cooperative reply, evaluate it, and on success teach one word | All participants contribute using their assigned controls |
+| Vocabulary | No change to tree by default | Display all words already learned by the group |
+
+**Agreed:** Showing is not gated by musical success; players can revisit the clue as often as useful. A lesson rewards new information rather than access to the clue itself. No mandatory order of learning is required. The group may leave to search before all words have been learned.
+
+**Proposed:** One active tree activity at a time; requests during a presentation/lesson receive an explicit busy status rather than cutting it off. A successful lesson picks an unrevealed word that occurs in the vocabulary (not necessarily in the message itself), without replacement. Random order is a reasonable starting point. On failure, permit another demonstration and retry with no loss of previously earned words. Once all required words are revealed, Teaching can indicate completion; Showing and Vocabulary remain available.
+
+The approximate desired experience is a social Christmas activity potentially lasting around half an hour, not a rigid timed game. Actual duration will depend on the music, retries, repeated readings and discussion. There is no countdown to the physical search.
+
+## 3. Visual language and secret message
+
+### 3.1 Meaning
+
+**Agreed:** Use concept signs rather than an alphabet for the main activity. The sign for a word is consistent; the final combination of words is a cryptic clue or rebus, not necessarily a grammatical sentence. The small-language inspiration is Toki Pona, not an attempt to implement its actual vocabulary or grammar.
+
+The sign meanings should be taught explicitly using spoken Czech glosses. The interpretation of the resulting message can be imaginative and ambiguous, using the group's knowledge of the house and surroundings. Distinguish reliable decoding from open-ended interpretation. Do not give away the intended interpretation during vocabulary teaching.
+
+**Non-secret illustrative example:** `OLD + HOUSE / SMALL + WATER + INSIDE` might evoke a particular place or object in a familiar setting. This is only an illustration of grouping and associations, not an actual clue. An actual clue may consist of several descriptive clusters, with a pause between them; no words for PRESENT or IS are necessary when the overall purpose is already known.
+
+### 3.2 Encoding
+
+**Agreed direction:** Reserve a palette of approximately six distinguishable colours for language. A sign consists of a pair of colours; the whole chain shows one colour at a time. The rhythm palette is separately chosen and may contain different shades/hues. It need not share the language's colour budget.
+
+**Proposed encoding:** Ignore the order of the two colours. Six same-colour pairs plus fifteen mixed pairs give 21 distinct concept signs. A same-colour pair can be a solid colour; a mixed pair can be displayed as alternating patches (say 10 LEDs long) of two colours. This is the preferred starting point, not yet a finalized transmission format. The alternative ordered-pair scheme gives 36 signs, but demands reliable reading of order. An alphabet (including a reduced alphabet) was discussed and remains a possible separate puzzle design, not the current main language design.
+
+**Open:** exact colours, RGB values, brightness, pair ordering, alternation rate, total sign duration, dark gaps, phrase boundaries, and whether a whole message loops or plays once per request. Test the readability on the actual LEDs from ordinary viewing positions. Keep the timing independent of how fast a phone renders an animation.
+
+### 3.3 Word revelation
+
+**Agreed:** On successful performance, choose one previously unrevealed word, display its sign and speak its meaning. Add the sign and gloss to the vocabulary available to all clients. Use a distinct, calm presentation so the transition from music to language is apparent.
+
+**Proposed:** play a short success cue; pause; show the sign; speak the gloss; show the sign again. Update the shared vocabulary at the reveal (not before the successful lesson). Give each word a recorded Czech gloss, which can be prerecorded offline. Keep the intended associations private.
+
+### 3.4 Vocabulary reference
+
+**Agreed:** All phones share the same revealed vocabulary, including for someone joining later. The reference shows only learned words, with their visual signs. No automatic translation of the clue or online answer checker.
+
+**Proposed:** Show two swatches, colour names or stable palette identifiers, and the Czech gloss. For a solid sign show its single-colour equivalent clearly. A replay of an individual sign when idle could help calibrate what the real tree looks like; avoid interrupting active lessons or clue transmissions. Do not rely on exact phone/LED colour matching.
+
+### 3.5 Secret data and public source code
+
+Both repositories are public. This is a family game, not a requirement for adversarial cryptographic security.
+
+## 4. Musical teaching minigame
+
+### 4.1 Player identity and cooperation
+
+**Agreed:** Each participant owns one unique **(colour, pitch)** pair in a lesson. Colour and pitch are not redundant identifiers: several players may share a colour, and several may share a pitch, but no two active players share the identical pair. For example:
+
+| Player | Colour | Pitch |
+|---|---|---|
+| A | Blue | C5 |
+| B | Blue | G5 |
+| C | Red | C5 |
+| D | Red | G5 |
+
+These colours/pitches illustrate the mechanic, not the final palette or musical range. The number of possible identities is the product of the colour and pitch counts. Approximately four rhythm colours is a candidate palette, not a fixed player limit.
+
+The tree demonstrates a short melody with a whole-tree colour accompanying every lead note. The group reproduces the sequence of colour/pitch pairs and their timing. Every participating player must have a part. Someone with a good musical ear can explain who plays which note to someone who relies primarily on colour. This interaction is intentional; do not make every identity independently distinguishable by colour, pitch, instrument, or a displayed answer. The phones may identify their owner's pair and allow hearing it for orientation, but must not present a scrolling score or next-note prompt that solves the exercise for them.
+
+**Proposed:** Use roughly half a dozen events for an introductory phrase, longer phrases as needed for larger groups. Prefer stable assignments across lessons where musical material permits, or explain and audition new assignments before a lesson. The requesting player may have an additional coordination role (e.g. initiating a replay or confirming readiness) while still playing their own notes. Do not make a conductor-only player sit out.
+
+**Open:** expected group size and upper bound, late joining/disconnection policy, persistence of assignments between phrases, and whether the requester has a special role at all. These determine the feasible pitch/colour allocation strategy.
+
+### 4.2 Lesson phases
+
+1. **Prepare:** freeze the participant set for the attempt, allocate pairs, select a suitable musical phrase. Let players learn/preview their own sound and colour.
+2. **Demonstrate:** play the full arrangement, with the lead and its coloured note sequence on the entire tree.
+3. **Plan / count in:** allow the group to discuss their parts. A clear musical count-in marks the reply.
+4. **Reply:** play the same aligned backing without the lead. Player inputs produce the lead notes and corresponding tree colours. All players contribute to the one shared performance.
+5. **Evaluate:** judge the sequence and timing (and durations if they become part of the player task). On failure, communicate useful feedback and allow retry. On success, make a distinct transition to the word reveal.
+6. **Reveal:** display and speak a previously unknown concept, update shared vocabulary, then return to idle.
+
+Phases and progress are owned by the controller. The exact sequence of readiness confirmations, replay and count-in controls remains proposed. Prefer clear beginnings/endings, a forgiving introduction, and no loss of learned words on failure.
+
+### 4.3 Musical material
+
+**Agreed direction:** A fuller, appealing backing track supplies percussion, bass, harmony and musical character; the players supply the main voice, in the spirit of playing along with a backing track. Keep the lead audible and recognizably separate from accompaniment. Use one consistent, full lead timbre rather than different instruments for different players: the mixed-instrument prototype sounded cacophonous to the owner, and the original soft jingle lacked body. A fuller synth was preferred over piano in the later comparison, but still sounded somewhat artificial. The backed sketch was promising; final sound design is not settled.
+
+Use a mixture of short excerpts from familiar tunes and original music, with offline arrangements. Familiar tunes may be recognizable even to people who cannot identify pitches by name. Jingle Bells was discussed as a good example; other candidates include Ode to Joy and traditional Christmas melodies. Use public-domain compositions or appropriately licensed/original material, and create our own recordings/arrangements rather than copying protected modern recordings.
+
+**Proposed:** Define melodies and timings offline. Choose excerpts with enough note events and pitch variety for the current player count. Assign colours dynamically if useful, preserving the original pitches and rhythm. Every assigned pair must occur. Prefer different colours on adjacent notes, especially when pitch changes; minimize repeated colours rather than imposing a hard constraint that rules out good tunes. Repetition of the same pitch across different players is allowed. Avoid adding arbitrary pitches or disrupting a familiar melody simply to fit an allocation.
+
+A feasible allocation must be checked before the lesson: number of distinct pitches used cannot exceed the number of single-pair players unless the melody is adapted or the rule is changed; each used pitch needs at least one player, and there must be enough events and distinct pairs to involve everybody. For a pitch with k events and c available colours, at most min(k,c) players can be allocated to that pitch. Select another phrase when constraints cannot be met. No commitment yet to a particular allocation algorithm or fixed repertoire.
+
+### 4.4 Lighting and note length
+
+**Agreed:** The authored lead melody is monophonic. Each lead note has an onset and musical duration (note value). All LEDs display its assigned colour for that duration, minus a very brief dark interval separating it from the next note. This separator is inside the note's allocated time; do not stretch the beat or drift against the music. During rests, the whole chain is dark, even if the backing continues. Backing percussion must not create competing flashes. Consecutive same-colour notes must still be distinguishable by the dark separator. Prefer adjacent colour changes when choosing the sequence.
+
+An earlier demo used about 42 ms of darkness and a tempo of 96 BPM; these are illustrative prototype parameters only. Use frame/hardware measurements to determine a reliably perceptible gap, and ensure short notes retain a meaningful illuminated interval. The light tracks the musical note value, not the sample's acoustic decay or reverberation.
+
+**Proposed:** On reply, show what the players actually play, including wrong pairs, so actions have a perceptible consequence rather than a prerecorded correct animation. A single tap triggers a note; a starting option is for the game to supply duration automatically. This does not yet resolve how to determine duration for incorrect/early/extra inputs. Do not assume the player must hold a button for the written duration: that is an open choice. The handling of coincident player taps remains open. Test retriggering and the order of sound and light changes with the single shared lead voice.
+
+### 4.5 Scoring and latency
+
+**Agreed intent:** Preserve the sequence and rhythm without turning a family activity into a precision test. Give clear feedback, allow retries, keep the backing pleasant during imperfect attempts. A network delay must not appear as an unexplained player error.
+
+**Open:** timing tolerance, whether all events must match, duplicate/extra/missed note policy, evaluation window, duration assessment, and what feedback to show for specific errors. No exact numerical scoring thresholds have been agreed. Decide after measuring end-to-end delay and variability and trying it with non-musicians.
+
+**Proposed:** Immediate local controller triggering is the initial baseline; evaluate quantization only if needed. Quantization can improve musical alignment but may delay feedback or obscure mistakes. Judge events against the central score clock; do not assume phone clocks are synchronized. If client event timestamps are later used, define clock offset and trust/validation explicitly. No hard real-time guarantee is implied by using a Pi or Wi-Fi.
+
+## 5. Phone interface and shared state
+
+**Agreed:** Browser-based phone controls replace the wired controllers. Each player gets a simple large input pad representing their colour and pitch. The group watches the tree, listens and talks; the phone is not the playing field. Provide Teaching, Showing and Vocabulary functions. Keep the game usable by people who join without musical knowledge.
+
+**Proposed interface:** join with a stable per-session identity; a large pad labelled with its pitch (or low/high for a two-pitch exercise) and colour; a way to audition the pair before play; obvious phase/ready/busy/retry status; shared vocabulary view. Use brief acknowledgments for connection/input where useful, without turning the phone into a competing game display. No live next-note sequence, automatic deciphering, or final answer field.
+
+**Proposed state ownership:** The controller is authoritative for active phase, player assignments, input acceptance, score, revealed vocabulary and game completion state. The Python server exposes/relays state to browsers, rather than maintaining an independent unconfirmed version of the game. Use session identities rather than assuming IP addresses uniquely identify players. Make accepted/rejected/busy outcomes visible; a published transport message is not proof of an applied command. Reconnecting clients should be able to recover the current authoritative state and vocabulary. Exact transport/API and restart/persistence behavior are open.
+
+## 6. Technical architecture
+
+### 6.1 Existing environment
+
+Public repositories:
+
+- `https://github.com/Elwetana/LED_controller` — C controller for Raspberry Pi, WS281x LED output, active source abstraction (`BasicSource`), existing effects/games, fake LED facility, existing audio and timing code.
+- `https://github.com/Elwetana/LED_programs` — Python HTTP server, browser HTML/JavaScript controls, existing editor/prototyping tools, communication with the controller using ZeroMQ.
+
+Local Windows checkouts reported by the owner:
+
+- `D:\code\C++\filter_test\LED_controller`
+- `D:\code\Python\LEDs\LED_programs`
+
+Visual Studio remains the owner's IDE. The current local checkouts, current Pi model, OS/audio output, and any uncommitted changes have not yet been inspected as part of this design. Public source review established the broad architecture, but not the exact audio capabilities or current local state.
+
+### 6.2 Proposed integration
+
+- Implement a new C source compatible with the existing source manager and lifecycle. Keep phase/score/timing/LED rendering in the controller.
+- Reuse existing sound infrastructure if it supports concurrent backing and responsive note playback; otherwise choose a suitable mixing approach after read-only investigation. Do not assume the existing API or library.
+- Python serves the phone interface and relays input/state; browsers send controls, not audio or frame data. All shared sound comes from the Pi's sound output.
+- Define the C/Python protocol jointly across the two repositories. Prefer an explicit outcome/state mechanism for significant operations; preserve existing protocols and games where feasible. Decide whether to extend or supplement the existing ZeroMQ transport based on inspection and latency tests.
+- Keep game state and reset semantics explicit in the new source. Avoid unsafe parsing, unit ambiguities, unsynchronized shared Python state and cross-thread ownership of ZeroMQ sockets. These were concerns in the earlier architectural review, not instructions to rewrite the old system wholesale.
+
+### 6.3 Audio assets and playback
+
+**Agreed approach:** Compose/arrange and render audio offline. On the Pi, play prerecorded backing tracks and mix in prerecorded lead note samples in response to player input. The Pi acts as a sequencer and sampler, not a real-time composer/synthesizer. Real-time synthesis may be feasible on some Pi models, but is unnecessary here. CPU/memory estimates are not a substitute for measurements on the actual installation.
+
+**Proposed challenge package:**
+
+| Asset | Contents |
+|---|---|
+| `backing.wav` | Accompaniment without lead |
+| `reference.wav` | Identically timed accompaniment plus demonstrated lead; optional if reference is assembled from the same samples and score |
+| Note sample library | Prerecorded pitches in the common lead timbre, reusable across phrases; suitable attack and duration/release handling |
+| `score.json` (illustrative name) | Lead pitch, onset, duration, tempo/count-in and any backing alignment information; colour assignment may be selected at runtime |
+| Voice/cue samples | Success/transition sounds and spoken vocabulary meanings, with secret content kept private |
+
+Use a single source of truth for musical event timing and backing/reference export. A pre-rendered reference must align exactly with the corresponding score and backing; if rendered dynamically from samples instead, validate the same alignment. Avoid maintaining independent handwritten timing data that can drift. Define format, time units (prefer explicit sample indices or clearly named units), sample rates, channel layout, level/headroom, and sample envelope behavior after inspecting the audio subsystem. Preload current assets if practical; avoid disk/decode work on time-critical callbacks. At 44.1 kHz stereo 16-bit PCM, 10 seconds is about 1.76 MB, so short tracks are modest in size, subject to the actual Pi's resources.
+
+### 6.4 Timing model
+
+**Proposed:** One authoritative clock on the Pi, ideally anchored to audio playback/sample position. Expected note events, scoring, count-ins and LED transitions use that timeline. Distinguish submitted audio samples from actual audible playback; device buffering and LED update latency may require measured compensation. Use monotonic time for elapsed intervals and explicit units. Avoid independent browser or Python rhythm timers. No beat detection is needed for an authored score.
+
+End-to-end path: phone touch -> network/server relay -> controller input acceptance -> sample mixer -> audio output; LED output follows the relevant note/phase timing. Measure input-to-sound and input-to-light latency, jitter and audio/light alignment under concurrent input. Test the actual audio device and coexistence with LED output before choosing buffer sizes or changing audio libraries.
+
+## 7. Implementation plan and verification
+
+Do not begin with the complete game. First establish that the technical foundation feels good on the real tree. The following milestones are proposed, in order; their detailed implementation should follow inspection and agreement.
+
+### M0 — Read-only investigation
+
+- Check both repositories, their branches and working-tree status; do not discard existing changes.
+- Trace `BasicSource` lifecycle, frame timing, source switching, sound API and playback/mixing backend, and existing rhythm-game timing.
+- Trace browser -> Python -> ZeroMQ -> C command handling, including threading and confirmation/state facilities.
+- Identify native build, Visual Studio/fake LED simulation and Pi build/deploy procedures.
+- Establish Pi model, OS, audio device/output connection, LED update method and any constraints on concurrent audio/LED operation.
+- Report findings and recommend a minimal implementation plan before editing code.
+
+#### M0 findings, 2026-12-05
+
+The tree controller is a Raspberry Pi 4 Model B Rev 1.1 running 32-bit Raspbian 11 Bullseye. ALSA lists the HiFiBerry DAC+ ADC for playback and capture under the card name used by the existing player. The active LED service runs 200 RGB LEDs on GPIO 12. The Python service listens on HTTP port 80 and publishes commands on ZeroMQ port 5556. The controller checkout on the Pi and the Windows checkout share commit `1aaaae8`. The Pi has SCons, GCC, ALSA, ZeroMQ, CZMQ, aubio and the WS281x library. Both Windows repositories contain existing local work.
+
+The controller updates and renders the active BasicSource, then polls one legacy command per frame. Its default frame target is 20 ms. Rhythm'n'Dance uses elapsed monotonic time for song position. The ALSA player streams backing audio and mixes one effect at a time. A new effect replaces the previous effect. The threaded Python HTTP handlers share a publisher socket and acknowledge sending a message. The controller supplies no application acknowledgment on that path.
+
+**Proposed M1 implementation:** Add a dedicated source with one short preloaded backing track and one shared lead voice. Each phone triggers its assigned pitch. Start by reusing the existing single-effect playback path. As a prototype policy, let the next accepted tap replace the sounding note and update the whole-tree colour while the backing continues. Keep the existing source-switching path. Give prototype commands a session ID and an explicit controller reply through a socket owned by one Python worker. Check joins, overlapping taps and source cleanup with the fake LEDs first. On the tree, measure touch-to-light and touch-to-sound delay and jitter, and check backing continuity and the dark separator. The hardware inspection was read-only. Physical audio/light alignment, perceived responsiveness and speaker output still need a live test.
+
+### M1 — Interactive musical prototype (first coding milestone)
+
+Play one prerecorded backing track on the Pi and allow two phones to trigger their assigned prerecorded notes on one shared lead voice, with whole-tree colour feedback. No lesson scoring, language, real clue or full game flow yet.
+
+Acceptance/observations:
+
+- Both phones can join and trigger their assigned notes; each accepted tap produces perceptible sound and corresponding full-tree colour.
+- Backing continues under both players' inputs, including closely spaced or simultaneous presses; no obvious dropouts, clipping, or blocking of LED updates.
+- Measure latency and jitter across multiple presses and both phones; report observed values, conditions and audio/LED alignment. No fabricated pass thresholds before measurement.
+- Demonstrate a short note, longer note, adjacent colour changes, repeated colour separated by darkness, and a rest. Check these from several real viewing positions.
+- Switch away/re-enter the prototype without stale notes or lingering audio. Existing modes still work.
+- Assess with the owner whether the backed lead sounds convincing and the input feels responsive before extending the game.
+
+#### M1 implementation
+
+The `ANIMAL_TALK` source loads an eight-second, 120 BPM backing loop and two full-beat samples. The controller assigns C5 and blue to one session and G5 and red to the other. Each tap starts the single lead voice at the next audio frame the controller can submit and ends at the next beat boundary. A later tap replaces the voice without resetting the backing position. The whole tree follows the sounding voice and returns to dark during rests. ALSA devices can be selected with `ANIMAL_TALK_PCM`.
+
+Open Animal Talk from the tree controls and start or join the mode. Leave releases the assignment. The HTTP adapter relays controller decisions over a loopback request/reply endpoint on port 5557. The placeholder tracks can be regenerated with `sound/animal_talk/render.ps1`. Visual Studio and the Pi build have been checked. The Pi integration test used the HiFiBerry and a simulated strip. Physical light alignment, listening and two-phone measurements remain for the tree session.
+
+### M2 — Cooperative rhythm exercise
+
+Implement score playback, player allocation, demonstration, count-in, response and evaluation. Use dummy rewards. Test with actual group sizes, including someone who cannot reliably identify pitch. Verify every player gets a note, shared-colour/pitch identities require cooperation, wrong inputs are perceptible, and retries are understandable. Validate timing thresholds against measured latency and musical playtests. Test reconnects, simultaneous requests and mode resets.
+
+### M3 — Language and integrated activity
+
+Implement Showing, Teaching, shared vocabulary, word reveal, and the private configuration boundary. Test with a dummy clue. Verify no premature reveal, no duplicate learned word, no lost shared state during ordinary reconnection, no overlapping incompatible tree activities, and no answer checker or automatic clue translation. Test the real palette/sign readability and phrase grouping on the tree. Decide persistence and reset behavior before deployment.
+
+### M4 — Content and final playtest
+
+Prepare the selected repertoire, voice cues, final private vocabulary and cryptic clue. Test the actual hardware with a small mixed-ability group using a non-secret trial clue. Check enjoyment, learnability, how much discussion happens, session length, and whether the physical search is a satisfying conclusion. Install the private real configuration only for the final event.
+
+## 8. Open decisions checklist
+
+| Topic | Question / decision needed |
+|---|---|
+| Hardware | Pi model, OS, audio connection/backend, LED frame cadence and concurrent audio compatibility |
+| Participants | Typical and maximum number; assignment stability; late joining and dropouts; requester role |
+| Repertoire | Familiar excerpts vs original pieces, keys/tempo/durations, number of phrases and how selection adapts to group size |
+| Lead sound | Fuller pleasant timbre, sample attack/release, backing arrangement, loudness/headroom |
+| Rhythm palette | Actual distinguishable colours/shades, number, brightness, how to present identity on phones |
+| Language palette | Exact six colours, ordered/unordered choice, sign and phrase timing, repeated transmissions |
+| Response semantics | Tap vs hold, automatic note duration for right/wrong inputs, simultaneous events and LED arbitration |
+| Timing / scoring | Clock source, compensation, tolerance, quantization (if any), mismatch feedback, retry rules |
+| Protocol | Browser transport and controller feedback, session identifiers, busy/ready semantics and state recovery |
+| Persistence | What survives mode changes, controller/server restart, game reset and rejoining |
+| Private content | Actual clue and vocabulary, excluded assets and local deployment mechanism |
+| Development | Existing build/test workflow and any local divergences, precise source/API changes after inspection |
+
+## 9. Development and specification workflow
+
+The authoritative copy of this Markdown file will live in `LED_controller/docs/Christmas2026.md` once placed there by the owner or development agent. The second repository can refer to it rather than keeping an independent duplicate. Use a development branch in each repository (e.g. `christmas-2026`, exact name to be agreed); eventually merge the tested implementation into the normal main branch. Preserve existing Git histories, inspect working-tree status before edits, keep changes focused, and review coordinated changes across repositories before committing. Do not push or merge without the owner's direction.
+
+The Design ChatGPT project holds the discussion and snapshots. The local development project/Codex and Visual Studio work on the repositories. **The owner prefers to upload the current Markdown specification into the design conversation from time to time rather than use GitHub as a synchronization mechanism.** An uploaded file is a snapshot, not a live link. Do not assume changes in the development checkout are visible to the design conversation or vice versa.
+
+When revising this document, increment the version/date, record substantive changes below, and distinguish implemented behavior from design decisions and remaining proposals. Implementation findings that alter the experience (e.g. timing, palette, player roles) should be brought back to the design discussion rather than quietly changing the rules. On receiving an uploaded newer copy, use it as the current baseline and compare it with prior decisions when relevant. Transfer agreed changes back to the authoritative local file; do not create competing authoritative versions.
+
+### Revision history
+
+| Version | Date | Change |
+|---|---|---|
+| 0.1 | 2026-12-05 | Initial design baseline consolidated from the design conversation; no implementation or hardware verification yet. |
+| 0.2 | 2026-12-05 | Recorded M0 repository, transport, audio and tree hardware findings and the proposed two-phone prototype. |
+| 0.3 | 2026-12-05 | Clarified the monophonic lead and revised M1 to test a shared lead voice with uninterrupted backing. |
+| 0.4 | 2026-12-05 | Recorded the M1 source, phone controls, beat-end rule and isolated playback verification. |
+| 0.5 | 2026-12-05 | Updated the prototype audio path to match the Animal Talk source name. |
+| 0.6 | 2026-12-05 | Aligned the Python module, phone page, controller command and audio setting with the Animal Talk name. |

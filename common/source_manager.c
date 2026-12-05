@@ -23,6 +23,7 @@
 #include "rad_game_source.h"
 #include "m3_game_source.h"
 #include "paint_source.h"
+#include "animal_talk_source.h"
 #include "source_manager.h"
 #include "listener.h"
 #include "ini.h"
@@ -64,6 +65,9 @@ enum SourceType string_to_SourceType(const char* source)
     }
     else if (!strncasecmp("PAINT", source, 5)) {
         return PAINT_SOURCE;
+    }
+    else if (!strcasecmp("ANIMAL_TALK", source)) {
+        return ANIMAL_TALK_SOURCE;
     }
     else {
         printf("Unknown source");
@@ -119,6 +123,7 @@ void SourceManager_init(enum SourceType source_type, int led_count, int time_spe
     sources[RAD_GAME_SOURCE] = &rad_game_source.basic_source;
     sources[M3_GAME_SOURCE] = &match3_game_source.basic_source;
     sources[PAINT_SOURCE]  = &paint_source.basic_source;
+    sources[ANIMAL_TALK_SOURCE] = &animal_talk_source;
     SourceManager_construct_sources();
 
     Listener_init();
@@ -177,11 +182,15 @@ void process_source_message(const char* param)
     }
     else
     {
-        strncpy(source_name, param, 63);
+        strncpy(source_name, param, sizeof(source_name) - 1);
+        source_name[sizeof(source_name) - 1] = 0;
     }
+    enum SourceType next_source = string_to_SourceType(source_name);
+    if (active_source == ANIMAL_TALK_SOURCE && next_source == active_source)
+        return;
     SourceManager_destruct_source();
     uint64_t cur_time = *current_time;
-    set_source(string_to_SourceType(source_name), cur_time);
+    set_source(next_source, cur_time);
     if (color == 0)
     {
         SourceManager_process_message("color?000000");
@@ -351,7 +360,9 @@ static void read_color_config()
 void SourceManager_reload_color_config()
 {
     read_color_config();
-    BasicSource_build_gradient(sources[active_source], source_config.colors[active_source]->colors, source_config.colors[active_source]->steps, source_config.colors[active_source]->n_steps);
+    SourceColors* colors = source_config.colors[active_source];
+    if (colors)
+        BasicSource_build_gradient(sources[active_source], colors->colors, colors->steps, colors->n_steps);
     printf("Colour config reloaded\n");
 }
 
