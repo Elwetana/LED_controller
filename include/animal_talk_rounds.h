@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-enum { ANIMAL_TALK_MAX_NOTES = 64, ANIMAL_TALK_MAX_PLAYERS = 6 };
+enum { ANIMAL_TALK_MAX_NOTES = 64, ANIMAL_TALK_MAX_PLAYERS = 6, ANIMAL_TALK_MAX_ROUNDS = 32 };
 
 struct AnimalTalkNote
 {
@@ -25,6 +25,13 @@ struct AnimalTalkRound
     struct AnimalTalkNote notes[ANIMAL_TALK_MAX_NOTES];
 };
 
-int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRound* rounds);
+struct AnimalTalkRounds
+{
+    int count;
+    int preferred;
+    struct AnimalTalkRound entries[ANIMAL_TALK_MAX_ROUNDS];
+};
+
+int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRounds* rounds);
 
 #endif

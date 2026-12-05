@@ -15,8 +15,7 @@
 enum RoundFields
 {
     HAS_BACKING = 1, HAS_START = 2, HAS_END = 4, HAS_TOLERANCE = 8, HAS_BPM = 16, HAS_PLAYERS = 32,
-    REQUIRED_FIELDS = HAS_BACKING | HAS_START | HAS_END | HAS_TOLERANCE | HAS_BPM,
-    MAX_ROUNDS = 32
+    REQUIRED_FIELDS = HAS_BACKING | HAS_START | HAS_END | HAS_TOLERANCE | HAS_BPM
 };
 
 struct RoundEntry
@@ -29,7 +28,7 @@ struct RoundReader
 {
     int active;
     int count;
-    struct RoundEntry entries[MAX_ROUNDS];
+    struct RoundEntry entries[ANIMAL_TALK_MAX_ROUNDS];
 };
 
 static const char* skip_space(const char* text)
@@ -95,7 +94,7 @@ static struct RoundEntry* get_round(struct RoundReader* reader, int number)
         if (reader->entries[i].round.number == number)
             return &reader->entries[i];
 
-    if (reader->count >= MAX_ROUNDS)
+    if (reader->count >= ANIMAL_TALK_MAX_ROUNDS)
         return NULL;
     struct RoundEntry* entry = &reader->entries[reader->count++];
     entry->round.number = number;
@@ -237,7 +236,7 @@ static int validate_round(struct RoundEntry* entry)
     return 1;
 }
 
-int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRound* rounds)
+int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRounds* rounds)
 {
     FILE* file = fopen(path, "r");
 #ifndef __linux__
@@ -270,7 +269,7 @@ int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRound* rounds)
         return 0;
     }
 
-    int found = 0;
+    rounds->preferred = -1;
     for (int i = 0; i < reader->count; ++i)
     {
         struct RoundEntry* entry = &reader->entries[i];
@@ -279,14 +278,13 @@ int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRound* rounds)
             free(reader);
             return 0;
         }
-        int count = entry->round.player_count;
-        if (!rounds[count].number || entry->round.number == reader->active)
-            rounds[count] = entry->round;
-        if (entry->round.number == reader->active || !reader->active)
-            found = 1;
+        rounds->entries[i] = entry->round;
+        if (entry->round.number == reader->active || (!reader->active && i == 0))
+            rounds->preferred = i;
     }
-    if (!found)
+    rounds->count = reader->count;
+    if (rounds->preferred < 0)
         fprintf(stderr, "Animal Talk config: no playable definition for round %d\n", reader->active);
     free(reader);
-    return found;
+    return rounds->preferred >= 0;
 }

@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.16 — Animal Talk project layout
+**Version:** 0.17 — vocabulary replay and lesson rotation
 
 **Date:** 2026-12-05  
 **Status:** M1 and two-player M2 tested on the tree. The sample Show, Teach and Vocabulary flow is implemented.
@@ -264,9 +264,9 @@ Implement Showing, Teaching, shared vocabulary, word reveal, and the private con
 
 #### M3 implementation
 
-**Show** plays the sample clue once, silently. Any joined player can request it when idle. **Teach** starts a music lesson led by the requester. The lead can play or repeat the demonstration, start the reply, retry after a miss, or end the lesson while waiting. The sample has a chart for each group size from three to six and retains the two-player prototype. A round with `players = N` uses role names `P1` through `PN`; every role needs at least one note. The configured round is preferred for its group size. The first chart for each other size is used. A player joining during a lesson can take part in the next one.
+**Show** plays the sample clue once, silently. Any joined player can request it when idle. **Teach** starts a music lesson led by the requester. The lead can play or repeat the demonstration, start the reply, retry after a miss, or end the lesson while waiting. The sample has two charts for each group size from two to six. A round with `players = N` uses role names `P1` through `PN`; every role needs at least one note. The first Teach lesson for a group size uses the configured round if it matches, or the first available chart for that size. Subsequent lessons rotate through that size's charts in file order. Repeating a demonstration or retrying a response uses the current chart. Players can use their pads during lessons. A player joining during a lesson can take part in the next one.
 
-The provisional success rule requires a match for every expected note within the configured timing window. Extra taps are reported in the browser console. On success the tree draws one unlearned word, displays its sign, plays its Czech WAV, and displays the sign again. All joined phones can open **Vocabulary** to see the learned signs and glosses. Learned words survive phone reconnection and reset when the Animal Talk source is re-entered or the controller restarts. After every word has been learned, Show and Vocabulary remain available.
+The provisional success rule requires a match for every expected note within the configured timing window. Extra taps are reported in the browser console. On success the tree draws one unlearned word, displays its sign, plays its Czech WAV, and displays the sign again. All joined phones can open **Vocabulary** to see the learned signs and glosses. When the tree is idle, each learned entry can display its sign silently for the configured sign duration. Learned words survive phone reconnection and reset when the Animal Talk source is re-entered or the controller restarts. After every word has been learned, Show and Vocabulary remain available.
 
 The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample palette, words and clue. The four settings below reload when Animal Talk is re-entered.
 
@@ -334,3 +334,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.14 | 2026-12-05 | Added on-tree calibration for both palettes and moved the rhythm RGB values into the optional vocabulary INI section. |
 | 0.15 | 2026-12-05 | Removed the calibration key and service setup. The unlinked page loads directly. |
 | 0.16 | 2026-12-05 | Moved the Animal Talk game logic and INI files into the top-level `animal_talk` folder. |
+| 0.17 | 2026-12-05 | Limited pads to Teach, added standalone display of learned signs, and rotated lesson charts by group size. |

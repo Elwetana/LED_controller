@@ -23,7 +23,6 @@ enum
     COUNT_IN_BEATS = 4,
     PLAYER_COUNT = ANIMAL_TALK_MAX_PLAYERS,
     TICK_SAMPLE = 2,
-    PRACTICE_FRAMES = SOUND_PLAYER_SAMPLE_RATE / 2,
     TICK_FRAMES = SOUND_PLAYER_SAMPLE_RATE * 35 / 1000,
     MAX_EXTRA_TAP_DETAILS = 64,
     TOKEN_LENGTH = 32,
@@ -33,12 +32,12 @@ enum
 
 enum RoundPhase
 {
-    LOBBY, LESSON, DEMONSTRATION, READY, COUNT_IN, RESPONSE, RESULT, SHOWING, REVEAL, CALIBRATION
+    LOBBY, LESSON, DEMONSTRATION, READY, COUNT_IN, RESPONSE, RESULT, SHOWING, REVEAL, WORD_PREVIEW, CALIBRATION
 };
 
 static const char* const phase_names[] =
 {
-    "lobby", "lesson", "demo", "ready", "count_in", "response", "result", "showing", "reveal", "calibration"
+    "lobby", "lesson", "demo", "ready", "count_in", "response", "result", "showing", "reveal", "word_preview", "calibration"
 };
 
 static const struct
@@ -68,8 +67,9 @@ static struct
     struct AnimalTalkRound round;
     SoundClip* backing;
     SoundClip* sounds[TICK_SAMPLE + 1];
-    struct AnimalTalkRound rounds[PLAYER_COUNT + 1];
-    SoundClip* backings[PLAYER_COUNT + 1];
+    struct AnimalTalkRounds rounds;
+    SoundClip* backings[ANIMAL_TALK_MAX_ROUNDS];
+    int next_round[PLAYER_COUNT + 1];
     struct AnimalTalkVocabulary vocabulary;
     SoundClip* glosses[ANIMAL_TALK_MAX_WORDS];
     int learned[ANIMAL_TALK_MAX_WORDS];
@@ -77,11 +77,11 @@ static struct
     uint64_t random;
     int clue_part;
     int clue_word;
-    int reveal_word;
+    int sign_word;
     uint64_t sign_start;
     uint64_t sign_end;
     uint64_t reveal_again;
-    char vocabulary_reply[64 + 224 * ANIMAL_TALK_MAX_WORDS];
+    char vocabulary_reply[64 + 256 * ANIMAL_TALK_MAX_WORDS];
     struct SoundPlayerCue backing_cue;
     struct SoundPlayerCue live_cue;
     struct SoundPlayerCue cues[COUNT_IN_BEATS + ANIMAL_TALK_MAX_NOTES];
@@ -117,6 +117,22 @@ static unsigned int rhythm_rgb(int player)
     return game.vocabulary.rhythm_colours[parts[player].colour];
 }
 
+static int next_round_for_players(int players)
+{
+    int start = game.next_round[players];
+    int preferred = game.rounds.preferred;
+    if (!start && game.rounds.entries[preferred].player_count == players)
+        start = preferred;
+
+    for (int i = 0; i < game.rounds.count; ++i)
+    {
+        int index = (start + i) % game.rounds.count;
+        if (game.rounds.entries[index].player_count == players)
+            return index;
+    }
+    return -1;
+}
+
 static void show_state(char* response, size_t size, int player)
 {
     int players = joined_players();
@@ -128,7 +144,7 @@ static void show_state(char* response, size_t size, int player)
              player == game.lead_player ? "true" : "false", players,
              game.lead_player >= 0 && player < game.round.player_count ? "true" : "false",
              (unsigned long long)game.round_id, game.learned_count, game.vocabulary.word_count,
-             game.rounds[players].number ? "true" : "false");
+             next_round_for_players(players) >= 0 ? "true" : "false");
 }
 
 static void schedule_section(int cue_count, uint64_t backing_start, uint64_t backing_end)
@@ -202,7 +218,7 @@ static void start_reveal(void)
     }
     game.learned[word] = 1;
     ++game.learned_count;
-    game.reveal_word = word;
+    game.sign_word = word;
     game.lead_player = -1;
     game.phase = REVEAL;
     game.sign_start = SoundPlayer_next_frame();
@@ -215,6 +231,24 @@ static void start_reveal(void)
     SoundPlayer_schedule(SOUND_EFFECT, &game.live_cue, 1);
 }
 
+static const char* show_learned_word(const char* name)
+{
+    if (game.phase != LOBBY)
+        return "{\"result\":\"busy\"}";
+
+    for (int i = 0; i < game.vocabulary.word_count; ++i)
+        if (game.learned[i] && !strcmp(game.vocabulary.words[i].name, name))
+        {
+            schedule_section(0, 0, 0);
+            game.sign_word = i;
+            game.sign_start = SoundPlayer_next_frame();
+            game.sign_end = game.sign_start + display_frames(game.vocabulary.sign_ms);
+            game.phase = WORD_PREVIEW;
+            return NULL;
+        }
+    return "{\"result\":\"word_not_learned\"}";
+}
+
 static int displayed_word(uint64_t audible)
 {
     if (game.phase == REVEAL)
@@ -223,7 +257,14 @@ static int displayed_word(uint64_t audible)
         if (audible >= end)
             game.phase = LOBBY;
         else if ((audible >= game.sign_start && audible < game.sign_end) || audible >= game.reveal_again)
-            return game.reveal_word;
+            return game.sign_word;
+    }
+    else if (game.phase == WORD_PREVIEW)
+    {
+        if (audible >= game.sign_end)
+            game.phase = LOBBY;
+        else if (audible >= game.sign_start)
+            return game.sign_word;
     }
     else if (game.phase == SHOWING)
     {
@@ -264,9 +305,9 @@ static const char* vocabulary_reply(void)
         const struct AnimalTalkColour* first = &game.vocabulary.colours[word->colours[0]];
         const struct AnimalTalkColour* second = &game.vocabulary.colours[word->colours[1]];
         int written = snprintf(reply + length, size - length,
-                               "{\"gloss\":\"%s\",\"colours\":[{\"name\":\"%s\",\"rgb\":\"#%06x\"},"
+                               "{\"id\":\"%s\",\"gloss\":\"%s\",\"colours\":[{\"name\":\"%s\",\"rgb\":\"#%06x\"},"
                                "{\"name\":\"%s\",\"rgb\":\"#%06x\"}]},",
-                               word->gloss, first->name, (unsigned int)first->rgb,
+                               word->name, word->gloss, first->name, (unsigned int)first->rgb,
                                second->name, (unsigned int)second->rgb);
         if (written < 0 || (size_t)written >= size - length - 2)
             return "{\"result\":\"invalid\"}";
@@ -362,16 +403,14 @@ static void finish_response(void)
 
 static const char* play_tap(int player, char* response, size_t size)
 {
-    if (game.phase == DEMONSTRATION || game.phase == COUNT_IN || game.phase == SHOWING ||
-        game.phase == REVEAL || game.phase == CALIBRATION ||
-        (game.phase == RESPONSE && player >= game.round.player_count))
+    if (game.lead_player < 0 || player >= game.round.player_count ||
+        game.phase == DEMONSTRATION || game.phase == COUNT_IN)
         return "{\"result\":\"ignored\"}";
 
     uint64_t start = SoundPlayer_next_frame();
     if (game.phase != RESPONSE)
     {
-        uint64_t duration = game.lead_player >= 0 ? game.round.beat_frames : PRACTICE_FRAMES;
-        trigger_note(player, start, start + duration);
+        trigger_note(player, start, start + game.round.beat_frames);
         return "{\"result\":\"ok\"}";
     }
 
@@ -447,7 +486,8 @@ static const char* start_teach(int* player)
     int count = joined_players();
     if (count < 2)
         return "{\"result\":\"waiting_for_players\"}";
-    if (!game.rounds[count].number)
+    int round = next_round_for_players(count);
+    if (round < 0)
         return "{\"result\":\"no_round\"}";
 
     /* Keep assignments unless a vacant slot needs to be filled for this chart. */
@@ -466,8 +506,9 @@ static const char* start_teach(int* player)
         ++role;
     }
     *player = game.lead_player;
-    game.round = game.rounds[count];
-    game.backing = game.backings[count];
+    game.round = game.rounds.entries[round];
+    game.backing = game.backings[round];
+    game.next_round[count] = round + 1;
     schedule_section(0, 0, 0);
     game.phase = LESSON;
     return NULL;
@@ -569,6 +610,12 @@ static const char* handle_request(char* request, char* response, size_t size)
         return play_tap(player, response, size);
     else if (!strcmp(request, "vocabulary"))
         return vocabulary_reply();
+    else if (!strncmp(request, "word:", 5))
+    {
+        const char* error = show_learned_word(request + 5);
+        if (error)
+            return error;
+    }
     else if (!strcmp(request, "show"))
     {
         if (game.phase != LOBBY)
@@ -655,7 +702,7 @@ static int AnimalTalk_update(int frame, ws2811_t* strip)
         first = game.calibration_first;
         second = game.calibration_second;
     }
-    else if (game.phase != SHOWING && game.phase != REVEAL)
+    else if (game.phase != SHOWING && game.phase != REVEAL && game.phase != WORD_PREVIEW)
     {
         unsigned int tag = SoundPlayer_audible_tag();
         if (tag > 0 && tag <= PLAYER_COUNT)
@@ -693,7 +740,7 @@ static int load_assets(void)
     if (!vocabulary_path || !*vocabulary_path)
         vocabulary_path = "animal_talk/vocabulary.ini";
     if (!AnimalTalk_load_vocabulary(vocabulary_path, &game.vocabulary) ||
-        !AnimalTalk_load_rounds("animal_talk/rounds.ini", game.rounds))
+        !AnimalTalk_load_rounds("animal_talk/rounds.ini", &game.rounds))
         return 0;
 
     game.owns_audio = 1;
@@ -709,13 +756,11 @@ static int load_assets(void)
         if (!game.glosses[i])
             return 0;
     }
-    for (int count = 2; count <= PLAYER_COUNT; ++count)
+    for (int index = 0; index < game.rounds.count; ++index)
     {
-        const struct AnimalTalkRound* round = &game.rounds[count];
-        if (!round->number)
-            continue;
-        game.backings[count] = SoundPlayer_load_clip(round->backing);
-        if (SoundPlayer_clip_frames(game.backings[count]) < round->end_frame)
+        const struct AnimalTalkRound* round = &game.rounds.entries[index];
+        game.backings[index] = SoundPlayer_load_clip(round->backing);
+        if (SoundPlayer_clip_frames(game.backings[index]) < round->end_frame)
         {
             fprintf(stderr, "Animal Talk config: round.%d excerpt exceeds %s\n", round->number, round->backing);
             return 0;
@@ -730,7 +775,7 @@ static int load_assets(void)
                 return 0;
             }
         }
-        printf("Animal Talk loaded round.%d for %d players from %s\n", round->number, count, round->backing);
+        printf("Animal Talk loaded round.%d for %d players from %s\n", round->number, round->player_count, round->backing);
     }
     return 1;
 }
