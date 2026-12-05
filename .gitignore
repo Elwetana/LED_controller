@@ -24,3 +24,5 @@ LEDs/rad_game/config_rad
 TempoTracker/x64/
 /AubioTest/AubioTest.vcxproj.user
 *.ilk
+/WinSound/x64/
+/LEDs/LEDs/x64/

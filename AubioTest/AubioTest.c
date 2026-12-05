@@ -281,7 +281,7 @@ int main(int argc, char* argv[])
     wfx.nBlockAlign = (wfx.wBitsPerSample * wfx.nChannels) >> 3;
     wfx.nAvgBytesPerSec = wfx.nBlockAlign * wfx.nSamplesPerSec;
 
-    init(&sbuffer, &hFile, &hStdout, &csbiInfo);
+    init(&sbuffer, &hFile);
     if (waveOutOpen(&hWaveOut, WAVE_MAPPER, &wfx, (DWORD_PTR)waveOutProc, (DWORD_PTR)&waveFreeBlockCount, CALLBACK_FUNCTION) != MMSYSERR_NOERROR)
     {
         fprintf(stderr, "%s: unable to open wave mapper device\n", argv[0]);

@@ -17,7 +17,6 @@
 #include <arpa/inet.h>
 #else
 #include "fakeled.h"
-#include <Inaddr.h>
 #endif // __linux__
 
 #include "common_source.h"
