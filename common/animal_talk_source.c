@@ -20,6 +20,7 @@ enum
 {
     BEAT_FRAMES = SOUND_PLAYER_SAMPLE_RATE / 2, /* 120 BPM */
     BAR_FRAMES = 4 * BEAT_FRAMES,
+    COUNT_IN_BEATS = 4,
     PLAYER_COUNT = 2,
     TICK_SAMPLE = PLAYER_COUNT,
     TICK_FRAMES = SOUND_PLAYER_SAMPLE_RATE * 35 / 1000,
@@ -29,12 +30,12 @@ enum
 
 enum RoundPhase
 {
-    TRYOUT, DEMONSTRATION, READY, PRACTICE, COUNT_IN, RESPONSE, RESULT
+    LOBBY, DEMONSTRATION, READY, COUNT_IN, RESPONSE, RESULT
 };
 
 static const char* const phase_names[] =
 {
-    "tryout", "demo", "ready", "practice", "count_in", "response", "result"
+    "lobby", "demo", "ready", "count_in", "response", "result"
 };
 
 static const struct
@@ -75,7 +76,7 @@ static struct
     SoundClip* sounds[PLAYER_COUNT + 1];
     struct SoundPlayerCue backing_cue;
     struct SoundPlayerCue live_cue;
-    struct SoundPlayerCue cues[PHRASE_LENGTH > 4 ? PHRASE_LENGTH : 4];
+    struct SoundPlayerCue cues[COUNT_IN_BEATS + PHRASE_LENGTH];
     uint64_t backing_start;
     uint64_t section_end;
     uint64_t round_id;
@@ -119,35 +120,41 @@ static void trigger_note(int player, uint64_t start, uint64_t end)
 }
 
 
+static void prepare_count_in(void)
+{
+    uint64_t count_in_start = SoundPlayer_next_frame();
+    for (int i = 0; i < COUNT_IN_BEATS; ++i)
+    {
+        uint64_t start = count_in_start + i * BEAT_FRAMES;
+        game.cues[i] = (struct SoundPlayerCue){game.sounds[TICK_SAMPLE], start, start + TICK_FRAMES, 0};
+    }
+    game.backing_start = count_in_start + COUNT_IN_BEATS * BEAT_FRAMES;
+    game.section_end = game.backing_start + BAR_FRAMES;
+}
+
 static void start_demo(void)
 {
-    game.backing_start = SoundPlayer_next_frame();
-    game.section_end = game.backing_start + BAR_FRAMES;
+    prepare_count_in();
     for (int i = 0; i < PHRASE_LENGTH; ++i)
     {
         uint64_t start = game.backing_start + phrase[i].start_frame;
-        game.cues[i] = (struct SoundPlayerCue){game.sounds[phrase[i].player], start, start + phrase[i].duration_frames, 0};
+        game.cues[COUNT_IN_BEATS + i] =
+            (struct SoundPlayerCue){game.sounds[phrase[i].player], start, start + phrase[i].duration_frames, 0};
     }
-    schedule_section(PHRASE_LENGTH, game.backing_start, game.section_end);
+    schedule_section(COUNT_IN_BEATS + PHRASE_LENGTH, game.backing_start, game.section_end);
     game.phase = DEMONSTRATION;
 }
 
 static void start_response(void)
 {
-    uint64_t count_in_start = SoundPlayer_next_frame();
-    for (int i = 0; i < 4; ++i)
-    {
-        uint64_t start = count_in_start + i * BEAT_FRAMES;
-        game.cues[i] = (struct SoundPlayerCue){game.sounds[TICK_SAMPLE], start, start + TICK_FRAMES, 0};
-    }
-    game.backing_start = count_in_start + BAR_FRAMES;
-    game.section_end = game.backing_start + BAR_FRAMES;
+    prepare_count_in();
     game.round_id = animal_talk_source.current_time;
     memset(game.matched, 0, sizeof(game.matched));
     game.extra = 0;
-    schedule_section(4, game.backing_start, game.section_end);
+    schedule_section(COUNT_IN_BEATS, game.backing_start, game.section_end);
     game.phase = COUNT_IN;
 }
+
 
 static void finish_response(void)
 {
@@ -181,8 +188,6 @@ static void finish_response(void)
 static const char* play_tap(int player, char* response, size_t size)
 {
     if (game.phase == DEMONSTRATION || game.phase == COUNT_IN)
-        return "{\"result\":\"ignored\"}";
-    if (game.phase != TRYOUT && game.phase != PRACTICE && game.phase != RESPONSE)
         return "{\"result\":\"ignored\"}";
 
     uint64_t start = SoundPlayer_next_frame();
@@ -269,7 +274,7 @@ static const char* handle_request(char* request, char* response, size_t size)
                      (unsigned long long)game.round_id);
         }
         schedule_section(0, 0, 0);
-        game.phase = TRYOUT;
+        game.phase = LOBBY;
         return "{\"result\":\"ok\"}";
     }
     else if (!strcmp(request, "tap"))
@@ -282,12 +287,10 @@ static const char* handle_request(char* request, char* response, size_t size)
             return "{\"result\":\"waiting_for_players\"}";
 
         if (!strcmp(request, "demo") &&
-            (game.phase == TRYOUT || game.phase == READY || game.phase == PRACTICE || game.phase == RESULT))
+            (game.phase == LOBBY || game.phase == READY || game.phase == RESULT))
             start_demo();
-        else if (!strcmp(request, "tryout") && (game.phase == READY || game.phase == RESULT))
-            game.phase = PRACTICE;
         else if (!strcmp(request, "play") &&
-                 (game.phase == READY || game.phase == PRACTICE || game.phase == RESULT))
+                 (game.phase == READY || game.phase == RESULT))
             start_response();
         else
             return "{\"result\":\"wrong_phase\"}";

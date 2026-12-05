@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.7 — Animal Talk call-and-response
+**Version:** 0.9 — consistent count-in and free practice
 
 **Date:** 2026-12-05  
 **Status:** Design agreed in principle; M1 live-tested, M2 ready for a two-player tree playtest
@@ -243,11 +243,11 @@ Implement score playback, player allocation, demonstration, count-in, response a
 
 #### M2 implementation
 
-Animal Talk now has a silent-backing tryout with one note and colour per phone. The session that starts the minigame leads the round and can start the demonstration once both players have joined. The lead player can return to tryout, replay the demonstration, or start a response. The phones retain the existing pads and show round controls only to the lead player.
+Each phone has one note and colour. Players can try their notes with the backing silent while waiting for the first demonstration, after a demonstration, and after a response. The session that starts the minigame leads the round and can start the demonstration once both players have joined. The lead player can then replay it or start a response.
 
-The demonstration plays one bar at 120 BPM with C5, G5, C5, and a rest. The response starts with four metronome ticks and then plays the same opening bar of the backing track. The controller schedules the backing and cues in audio frames, ignores inputs during the demonstration and count-in, and measures accepted response taps against the estimated audible sample position.
+The demonstration and response both start with four metronome ticks and use the same opening bar of the backing at 120 BPM. The demonstration adds C5, G5, C5, and a rest. The controller schedules the backing and cues in audio frames, ignores inputs during the demonstration and count-in, and measures accepted response taps against the estimated audible sample position.
 
-The provisional matching window is 150 ms around an expected onset. The server logs one round report with matched, missed, and extra notes plus signed timing offsets in milliseconds. There is no success threshold in this prototype. The tree and speaker installation still need a two-player M2 playtest.
+The provisional matching window is 150 ms around an expected onset. The browser console logs each scored tap and one report per round, with matched, missed, and extra notes plus signed timing offsets in milliseconds. There is no success threshold in this prototype. The tree and speaker installation still need a two-player M2 playtest.
 
 ### M3 — Language and integrated activity
 
@@ -293,3 +293,5 @@ When revising this document, increment the version/date, record substantive chan
 | 0.5 | 2026-12-05 | Updated the prototype audio path to match the Animal Talk source name. |
 | 0.6 | 2026-12-05 | Aligned the Python module, phone page, controller command and audio setting with the Animal Talk name. |
 | 0.7 | 2026-12-05 | Recorded the M2 tryout, demonstration, response, and debug scoring flow. |
+| 0.8 | 2026-12-05 | Moved Animal Talk tap diagnostics and round reports to the browser console. |
+| 0.9 | 2026-12-05 | Gave the demonstration the same count-in as the response and made practice available between rounds. |
