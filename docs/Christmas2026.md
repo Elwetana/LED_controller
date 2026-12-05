@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.9 — consistent count-in and free practice
+**Version:** 0.10 — configurable musical rounds
 
 **Date:** 2026-12-05  
 **Status:** Design agreed in principle; M1 live-tested, M2 ready for a two-player tree playtest
@@ -245,9 +245,13 @@ Implement score playback, player allocation, demonstration, count-in, response a
 
 Each phone has one note and colour. Players can try their notes with the backing silent while waiting for the first demonstration, after a demonstration, and after a response. The session that starts the minigame leads the round and can start the demonstration once both players have joined. The lead player can then replay it or start a response.
 
-The demonstration and response both start with four metronome ticks and use the same opening bar of the backing at 120 BPM. The demonstration adds C5, G5, C5, and a rest. The controller schedules the backing and cues in audio frames, ignores inputs during the demonstration and count-in, and measures accepted response taps against the estimated audible sample position.
+The demonstration and response both start with four metronome ticks and use the same excerpt of the backing. The default round uses the opening bar at 120 BPM and demonstrates C5, G5, C5, and a rest. The controller schedules the backing and cues in audio frames, ignores inputs during the demonstration and count-in, and measures accepted response taps against the estimated audible sample position.
 
-The provisional matching window is 150 ms around an expected onset. The browser console logs each scored tap and one report per round, with matched, missed, and extra notes plus signed timing offsets in milliseconds. There is no success threshold in this prototype. The tree and speaker installation still need a two-player M2 playtest.
+The default round uses a provisional 150 ms matching window around each expected onset. The browser console logs each scored tap and one report per round, with matched, missed, and extra notes plus signed timing offsets in milliseconds. There is no success threshold in this prototype. The tree and speaker installation still need a two-player M2 playtest.
+
+The controller reads [rounds.ini](../sound/animal_talk/rounds.ini) each time Animal Talk starts. The `[animal_talk]` section selects a numbered round. Switch away and back to apply edits without rebuilding. Each round sets its WAV path, start and end within the WAV in milliseconds, timing tolerance in milliseconds, and BPM for the count-in and live note cutoffs. The note entries give the pitch, the onset in milliseconds from the start of the excerpt, and the demonstration duration in milliseconds. Use C5 and G5 for the current two players. Keep the notes in chronological order and within the excerpt. Response taps continue to sound through the end of their current beat.
+
+Rounds 1 and 2 use the first and second bars of the same WAV. The round report's `config_round` field identifies the selected definition, and the report includes its configured tolerance in milliseconds.
 
 ### M3 — Language and integrated activity
 
@@ -295,3 +299,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.7 | 2026-12-05 | Recorded the M2 tryout, demonstration, response, and debug scoring flow. |
 | 0.8 | 2026-12-05 | Moved Animal Talk tap diagnostics and round reports to the browser console. |
 | 0.9 | 2026-12-05 | Gave the demonstration the same count-in as the response and made practice available between rounds. |
+| 0.10 | 2026-12-05 | Moved the musical rounds and tolerance to INI and added a second excerpt from the same backing WAV. |

@@ -453,14 +453,14 @@ uint64_t SoundPlayer_clip_frames(SoundClip* clip)
 
 static uint64_t cue_end(const struct SoundPlayerCue* cue)
 {
-    if (!cue->clip)
+    if (!cue->clip || cue->clip_start_frame >= cue->clip->output_frames)
         return cue->start_frame;
     if (cue->end_frame)
     {
-        uint64_t natural_end = cue->start_frame + cue->clip->output_frames;
+        uint64_t natural_end = cue->start_frame + (cue->clip->output_frames - cue->clip_start_frame);
         return cue->loop || cue->end_frame < natural_end ? cue->end_frame : natural_end;
     }
-    return cue->loop ? UINT64_MAX : cue->start_frame + cue->clip->output_frames;
+    return cue->loop ? UINT64_MAX : cue->start_frame + (cue->clip->output_frames - cue->clip_start_frame);
 }
 
 static const struct SoundPlayerCue* cue_at(enum SoundVoice voice, uint64_t position)
@@ -483,8 +483,8 @@ static void render_clip(const struct SoundPlayerCue* cue, uint64_t position, int
     SoundClip* clip = cue->clip;
     uint64_t offset = position - cue->start_frame;
     if (cue->loop)
-        offset %= clip->output_frames;
-    uint64_t native_position = offset * clip->rate;
+        offset %= clip->output_frames - cue->clip_start_frame;
+    uint64_t native_position = (cue->clip_start_frame + offset) * clip->rate;
     uint64_t frame = native_position / SOUND_PLAYER_SAMPLE_RATE;
     unsigned int fraction = native_position % SOUND_PLAYER_SAMPLE_RATE;
     if (!read_clip_frame(clip, frame, stereo) || !fraction || frame + 1 >= clip->input_frames)
@@ -553,7 +553,7 @@ void SoundPlayer_schedule(enum SoundVoice voice, const struct SoundPlayerCue* cu
 void SoundPlayer_play(enum SoundVoice voice, SoundClip* clip, int loop)
 {
     struct SoundPlayerCue* cue = &voices[voice].immediate;
-    *cue = (struct SoundPlayerCue){clip, SoundPlayer_next_frame(), 0, loop};
+    *cue = (struct SoundPlayerCue){clip, SoundPlayer_next_frame(), 0, loop, 0};
     SoundPlayer_schedule(voice, cue, clip ? 1 : 0);
 }
 

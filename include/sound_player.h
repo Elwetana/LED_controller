@@ -20,6 +20,7 @@ struct SoundPlayerCue
     uint64_t start_frame;
     uint64_t end_frame; /* Exclusive. Zero uses the clip's natural end. */
     int loop;           /* With a zero end frame, loop until replaced. */
+    uint64_t clip_start_frame; /* Source frame in the normalized clip. */
 };
 
 /* Clips are cached by path and remain valid until SoundPlayer_destruct. */

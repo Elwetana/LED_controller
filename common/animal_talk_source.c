@@ -14,17 +14,15 @@
 
 #include "common_source.h"
 #include "animal_talk_source.h"
+#include "animal_talk_rounds.h"
 #include "sound_player.h"
 
 enum
 {
-    BEAT_FRAMES = SOUND_PLAYER_SAMPLE_RATE / 2, /* 120 BPM */
-    BAR_FRAMES = 4 * BEAT_FRAMES,
     COUNT_IN_BEATS = 4,
     PLAYER_COUNT = 2,
     TICK_SAMPLE = PLAYER_COUNT,
     TICK_FRAMES = SOUND_PLAYER_SAMPLE_RATE * 35 / 1000,
-    MATCH_WINDOW_FRAMES = SOUND_PLAYER_SAMPLE_RATE * 150 / 1000,
     TOKEN_LENGTH = 32
 };
 
@@ -49,20 +47,6 @@ static const struct
     {"G5", "#ff4526", 0xff4526}
 };
 
-static const struct
-{
-    int player;
-    int start_frame;
-    int duration_frames;
-} phrase[] =
-{
-    {0, 0, BEAT_FRAMES},
-    {1, BEAT_FRAMES, BEAT_FRAMES},
-    {0, 2 * BEAT_FRAMES, BEAT_FRAMES}
-};
-
-enum { PHRASE_LENGTH = sizeof(phrase) / sizeof(phrase[0]) };
-
 static struct
 {
     void* context;
@@ -72,18 +56,19 @@ static struct
     char tokens[PLAYER_COUNT][TOKEN_LENGTH + 1];
     int lead_player;
     enum RoundPhase phase;
+    struct AnimalTalkRound round;
     SoundClip* backing;
     SoundClip* sounds[PLAYER_COUNT + 1];
     struct SoundPlayerCue backing_cue;
     struct SoundPlayerCue live_cue;
-    struct SoundPlayerCue cues[COUNT_IN_BEATS + PHRASE_LENGTH];
+    struct SoundPlayerCue cues[COUNT_IN_BEATS + ANIMAL_TALK_MAX_NOTES];
     uint64_t backing_start;
     uint64_t section_end;
     uint64_t round_id;
-    int matched[PHRASE_LENGTH];
-    int timing_ms[PHRASE_LENGTH];
+    int matched[ANIMAL_TALK_MAX_NOTES];
+    int timing_ms[ANIMAL_TALK_MAX_NOTES];
     unsigned int extra;
-    char report[384];
+    char report[256 + 13 * ANIMAL_TALK_MAX_NOTES];
     ws2811_led_t shown_colour;
 } game;
 
@@ -108,14 +93,16 @@ static void show_state(char* response, size_t size, int player)
 
 static void schedule_section(int cue_count, uint64_t backing_start, uint64_t backing_end)
 {
-    game.backing_cue = (struct SoundPlayerCue){game.backing, backing_start, backing_end, 0};
+    game.backing_cue = (struct SoundPlayerCue){
+        game.backing, backing_start, backing_end, 0, game.round.start_frame
+    };
     SoundPlayer_schedule(SOUND_BACKING, &game.backing_cue, backing_end > backing_start ? 1 : 0);
     SoundPlayer_schedule(SOUND_EFFECT, game.cues, cue_count);
 }
 
 static void trigger_note(int player, uint64_t start, uint64_t end)
 {
-    game.live_cue = (struct SoundPlayerCue){game.sounds[player], start, end, 0};
+    game.live_cue = (struct SoundPlayerCue){game.sounds[player], start, end, 0, 0};
     SoundPlayer_schedule(SOUND_EFFECT, &game.live_cue, 1);
 }
 
@@ -125,23 +112,24 @@ static void prepare_count_in(void)
     uint64_t count_in_start = SoundPlayer_next_frame();
     for (int i = 0; i < COUNT_IN_BEATS; ++i)
     {
-        uint64_t start = count_in_start + i * BEAT_FRAMES;
-        game.cues[i] = (struct SoundPlayerCue){game.sounds[TICK_SAMPLE], start, start + TICK_FRAMES, 0};
+        uint64_t start = count_in_start + i * game.round.beat_frames;
+        game.cues[i] = (struct SoundPlayerCue){game.sounds[TICK_SAMPLE], start, start + TICK_FRAMES, 0, 0};
     }
-    game.backing_start = count_in_start + COUNT_IN_BEATS * BEAT_FRAMES;
-    game.section_end = game.backing_start + BAR_FRAMES;
+    game.backing_start = count_in_start + COUNT_IN_BEATS * game.round.beat_frames;
+    game.section_end = game.backing_start + (game.round.end_frame - game.round.start_frame);
 }
 
 static void start_demo(void)
 {
     prepare_count_in();
-    for (int i = 0; i < PHRASE_LENGTH; ++i)
+    for (int i = 0; i < game.round.note_count; ++i)
     {
-        uint64_t start = game.backing_start + phrase[i].start_frame;
+        const struct AnimalTalkNote* note = &game.round.notes[i];
+        uint64_t start = game.backing_start + note->offset_frames;
         game.cues[COUNT_IN_BEATS + i] =
-            (struct SoundPlayerCue){game.sounds[phrase[i].player], start, start + phrase[i].duration_frames, 0};
+            (struct SoundPlayerCue){game.sounds[note->player], start, start + note->duration_frames, 0, 0};
     }
-    schedule_section(COUNT_IN_BEATS + PHRASE_LENGTH, game.backing_start, game.section_end);
+    schedule_section(COUNT_IN_BEATS + game.round.note_count, game.backing_start, game.section_end);
     game.phase = DEMONSTRATION;
 }
 
@@ -159,8 +147,8 @@ static void start_response(void)
 static void finish_response(void)
 {
     int matches = 0;
-    char timings[PHRASE_LENGTH][16];
-    for (int i = 0; i < PHRASE_LENGTH; ++i)
+    char timings[ANIMAL_TALK_MAX_NOTES][16];
+    for (int i = 0; i < game.round.note_count; ++i)
     {
         if (game.matched[i])
         {
@@ -172,11 +160,13 @@ static void finish_response(void)
     }
 
     int length = snprintf(game.report, sizeof(game.report),
-                          "{\"result\":\"complete\",\"round_id\":\"%llu\",\"score\":"
+                          "{\"result\":\"complete\",\"round_id\":\"%llu\",\"config_round\":%d,\"tolerance_ms\":%llu,\"score\":"
                           "{\"matched\":%d,\"expected\":%d,\"missed\":%d,\"extra\":%u,\"timing_ms\":[",
-                          (unsigned long long)game.round_id, matches, PHRASE_LENGTH,
-                          PHRASE_LENGTH - matches, game.extra);
-    for (int i = 0; i < PHRASE_LENGTH; ++i)
+                          (unsigned long long)game.round_id, game.round.number,
+                          (unsigned long long)((game.round.tolerance_frames * 1000 + SOUND_PLAYER_SAMPLE_RATE / 2) /
+                                               SOUND_PLAYER_SAMPLE_RATE), matches, game.round.note_count,
+                          game.round.note_count - matches, game.extra);
+    for (int i = 0; i < game.round.note_count; ++i)
         length += snprintf(game.report + length, sizeof(game.report) - length,
                            "%s%s", i ? "," : "", timings[i]);
     snprintf(game.report + length, sizeof(game.report) - length, "]}}");
@@ -193,30 +183,40 @@ static const char* play_tap(int player, char* response, size_t size)
     uint64_t start = SoundPlayer_next_frame();
     if (game.phase != RESPONSE)
     {
-        trigger_note(player, start, start + BEAT_FRAMES);
+        trigger_note(player, start, start + game.round.beat_frames);
         return "{\"result\":\"ok\"}";
     }
 
     if (start < game.section_end)
     {
-        uint64_t beats = (start - game.backing_start) / BEAT_FRAMES;
-        trigger_note(player, start, game.backing_start + (beats + 1) * BEAT_FRAMES);
+        uint64_t beats = (start - game.backing_start) / game.round.beat_frames;
+        uint64_t end = game.backing_start + (beats + 1) * game.round.beat_frames;
+        trigger_note(player, start, end < game.section_end ? end : game.section_end);
     }
     int64_t frame = (int64_t)SoundPlayer_audible_frame() - (int64_t)game.backing_start;
-    for (int i = 0; i < PHRASE_LENGTH; ++i)
+    int64_t tolerance = (int64_t)game.round.tolerance_frames;
+    int64_t best_delta = 0;
+    int best = -1;
+    for (int i = 0; i < game.round.note_count; ++i)
     {
-        int64_t delta = frame - phrase[i].start_frame;
-        if (phrase[i].player == player && !game.matched[i] &&
-            delta >= -MATCH_WINDOW_FRAMES && delta <= MATCH_WINDOW_FRAMES)
+        const struct AnimalTalkNote* note = &game.round.notes[i];
+        int64_t delta = frame - (int64_t)note->offset_frames;
+        if (note->player == player && !game.matched[i] && llabs(delta) <= tolerance &&
+            (best < 0 || llabs(delta) < llabs(best_delta)))
         {
-            game.matched[i] = 1;
-            game.timing_ms[i] = (int)(delta * 1000 / SOUND_PLAYER_SAMPLE_RATE);
-            snprintf(response, size,
-                     "{\"result\":\"ok\",\"round_id\":\"%llu\",\"tap\":\"matched\","
-                     "\"event\":%d,\"timing_ms\":%d}",
-                     (unsigned long long)game.round_id, i + 1, game.timing_ms[i]);
-            return response;
+            best = i;
+            best_delta = delta;
         }
+    }
+    if (best >= 0)
+    {
+        game.matched[best] = 1;
+        game.timing_ms[best] = (int)(best_delta * 1000 / SOUND_PLAYER_SAMPLE_RATE);
+        snprintf(response, size,
+                 "{\"result\":\"ok\",\"round_id\":\"%llu\",\"tap\":\"matched\","
+                 "\"event\":%d,\"timing_ms\":%d}",
+                 (unsigned long long)game.round_id, best + 1, game.timing_ms[best]);
+        return response;
     }
 
     game.extra++;
@@ -388,27 +388,37 @@ static void AnimalTalk_init(int n_leds, int time_speed, uint64_t now)
     const char* device = getenv("ANIMAL_TALK_PCM");
     if (device && !*device)
         device = NULL;
-    game.owns_audio = SoundPlayer_init(device, now);
-    if (!game.owns_audio)
+    const char* pitches[PLAYER_COUNT];
+    for (int i = 0; i < PLAYER_COUNT; ++i)
+        pitches[i] = parts[i].note;
+    if (!AnimalTalk_load_round("sound/animal_talk/rounds.ini", pitches, PLAYER_COUNT, &game.round))
         return;
 
-    game.backing = SoundPlayer_load_clip("sound/animal_talk/backing.wav");
-    if (SoundPlayer_clip_frames(game.backing) < BAR_FRAMES)
+    game.owns_audio = 1;
+    game.backing = SoundPlayer_load_clip(game.round.backing);
+    if (SoundPlayer_clip_frames(game.backing) < game.round.end_frame)
     {
-        fprintf(stderr, "Animal Talk requires at least one bar of backing audio\n");
+        fprintf(stderr, "Animal Talk config: round.%d excerpt exceeds %s\n", game.round.number, game.round.backing);
         return;
     }
     for (int i = 0; i <= PLAYER_COUNT; ++i)
     {
         game.sounds[i] = SoundPlayer_load_clip(note_paths[i]);
-        int required_frames = i == TICK_SAMPLE ? TICK_FRAMES : BEAT_FRAMES;
-        if (SoundPlayer_clip_frames(game.sounds[i]) < (uint64_t)required_frames)
+        if (!game.sounds[i])
+            return;
+    }
+    for (int i = 0; i < game.round.note_count; ++i)
+    {
+        const struct AnimalTalkNote* note = &game.round.notes[i];
+        if (SoundPlayer_clip_frames(game.sounds[note->player]) < note->duration_frames)
         {
-            fprintf(stderr, "Animal Talk sample is missing or too short: %s\n", note_paths[i]);
+            fprintf(stderr, "Animal Talk config: round.%d note %d outlasts its %s sample\n",
+                    game.round.number, i + 1, parts[note->player].note);
             return;
         }
     }
-    game.ready = 1;
+    printf("Animal Talk loaded round.%d from %s\n", game.round.number, game.round.backing);
+    game.ready = SoundPlayer_init(device, now);
 }
 
 static void AnimalTalk_construct(void)

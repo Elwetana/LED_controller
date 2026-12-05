@@ -127,6 +127,9 @@
     <ClCompile Include="..\common\m3_game_source.c">
       <Filter>SourceCommon</Filter>
     </ClCompile>
+    <ClCompile Include="..\common\animal_talk_rounds.c">
+      <Filter>Games</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\include\color_source.h">
@@ -265,6 +268,9 @@
       <Filter>Include</Filter>
     </ClInclude>
     <ClInclude Include="..\include\animal_talk_source.h">
+      <Filter>Include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\animal_talk_rounds.h">
       <Filter>Include</Filter>
     </ClInclude>
   </ItemGroup>
