@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.18 — lesson feedback, progress and tree controls
+**Version:** 0.19 — dedicated Animal Talk screen
 
 **Date:** 2026-12-05  
 **Status:** M1 and two-player M2 tested on the tree. The sample Show, Teach and Vocabulary flow is implemented.
@@ -281,7 +281,7 @@ Use a UTF-8 vocabulary INI. Each word line gives its identifier, a WAV path rela
 
 #### Feedback, progress and calibration
 
-Animal Talk opens from its regular button on the tree controls. The in-page controls and the direct `/animal_talk.html` page use the same panel and script.
+The Animal Talk mode button activates the game and replaces the tree menu with its dedicated screen in the same page. **Tree controls** restores the menu while the active source keeps running. The in-page screen and the direct `/animal_talk.html` page use the same game panel and script.
 
 After a Teach attempt, the controller plays the existing `sound/level_cleared.wav` or `sound/level_failed.wav`. Before displaying a newly learned sign, it plays two `sound/m3_tick.wav` cues to draw attention to the tree. The bundled pitches and tick cover installs without those older WAVs.
 
@@ -342,3 +342,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.16 | 2026-12-05 | Moved the Animal Talk game logic and INI files into the top-level `animal_talk` folder. |
 | 0.17 | 2026-12-05 | Limited pads to Teach, added standalone display of learned signs, and rotated lesson charts by group size. |
 | 0.18 | 2026-12-06 | Added Teach feedback and reveal cues, hour-long progress, admin controls, and a regular Animal Talk source button. |
+| 0.19 | 2026-12-06 | Made the Animal Talk screen replace the tree menu until players return to Tree controls. |
