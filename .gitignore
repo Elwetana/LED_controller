@@ -28,3 +28,4 @@ TempoTracker/x64/
 *.ilk
 /WinSound/x64/
 /LEDs/LEDs/x64/
+/sound/animal_talk/render.ps1
