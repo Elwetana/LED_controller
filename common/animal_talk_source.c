@@ -15,6 +15,7 @@
 #include "common_source.h"
 #include "animal_talk_source.h"
 #include "animal_talk_rounds.h"
+#include "animal_talk_progress.h"
 #include "animal_talk_vocabulary.h"
 #include "sound_player.h"
 
@@ -32,12 +33,12 @@ enum
 
 enum RoundPhase
 {
-    LOBBY, LESSON, DEMONSTRATION, READY, COUNT_IN, RESPONSE, RESULT, SHOWING, REVEAL, WORD_PREVIEW, CALIBRATION
+    LOBBY, LESSON, DEMONSTRATION, READY, COUNT_IN, RESPONSE, FAILURE, RESULT, SHOWING, REVEAL, WORD_PREVIEW, CALIBRATION
 };
 
 static const char* const phase_names[] =
 {
-    "lobby", "lesson", "demo", "ready", "count_in", "response", "result", "showing", "reveal", "word_preview", "calibration"
+    "lobby", "lesson", "demo", "ready", "count_in", "response", "failure", "result", "showing", "reveal", "word_preview", "calibration"
 };
 
 static const struct
@@ -72,8 +73,14 @@ static struct
     int next_round[PLAYER_COUNT + 1];
     struct AnimalTalkVocabulary vocabulary;
     SoundClip* glosses[ANIMAL_TALK_MAX_WORDS];
-    int learned[ANIMAL_TALK_MAX_WORDS];
-    int learned_count;
+    time_t progress_expires;
+    const char* progress_path;
+    const char* vocabulary_path;
+    int progress_error;
+    uint64_t vocabulary_revision;
+    SoundClip* success_sound;
+    SoundClip* failure_sound;
+    SoundClip* attention_sound;
     uint64_t random;
     int clue_part;
     int clue_word;
@@ -103,6 +110,37 @@ static struct
     ws2811_led_t shown_first;
     ws2811_led_t shown_second;
 } game;
+
+static int learned_count(void)
+{
+    int count = 0;
+    for (int i = 0; i < game.vocabulary.word_count; ++i)
+        count += game.vocabulary.words[i].learned;
+    return count;
+}
+
+static int save_progress(time_t expires)
+{
+    int saved = AnimalTalk_write_progress(game.progress_path, game.vocabulary_path, &game.vocabulary, expires);
+    if (!saved && !game.progress_error)
+        fprintf(stderr, "Animal Talk could not save %s\n", game.progress_path);
+    game.progress_error = !saved;
+    return saved;
+}
+
+static void record_activity(int changed)
+{
+    time_t now = time(NULL);
+    if (now == (time_t)-1)
+        return;
+    time_t expires = now + ANIMAL_TALK_PROGRESS_SECONDS;
+    if (changed || expires != game.progress_expires)
+    {
+        game.progress_expires = expires;
+        if (learned_count())
+            save_progress(expires);
+    }
+}
 
 static int joined_players(void)
 {
@@ -139,11 +177,12 @@ static void show_state(char* response, size_t size, int player)
     snprintf(response, size,
              "{\"result\":\"ok\",\"note\":\"%s\",\"colour\":\"#%06x\",\"phase\":\"%s\","
              "\"leader\":%s,\"players\":%d,\"part_of_lesson\":%s,\"round_id\":\"%llu\","
-             "\"learned\":%d,\"vocabulary_total\":%d,\"can_teach\":%s}",
+             "\"learned\":%d,\"vocabulary_revision\":\"%llu\",\"vocabulary_total\":%d,\"can_teach\":%s}",
              parts[player].note, rhythm_rgb(player), phase_names[game.phase],
              player == game.lead_player ? "true" : "false", players,
              game.lead_player >= 0 && player < game.round.player_count ? "true" : "false",
-             (unsigned long long)game.round_id, game.learned_count, game.vocabulary.word_count,
+             (unsigned long long)game.round_id, learned_count(),
+             (unsigned long long)game.vocabulary_revision, game.vocabulary.word_count,
              next_round_for_players(players) >= 0 ? "true" : "false");
 }
 
@@ -184,7 +223,7 @@ static void start_show(void)
 
 static int draw_word(void)
 {
-    uint64_t options = game.vocabulary.word_count - game.learned_count;
+    uint64_t options = game.vocabulary.word_count - learned_count();
     uint64_t limit = UINT64_MAX - UINT64_MAX % options;
     uint64_t random;
     /* Use separate state because the other games use deliberately seeded rand(). */
@@ -199,7 +238,7 @@ static int draw_word(void)
     int remaining = (int)(random % options);
     for (int i = 0; i < game.vocabulary.word_count; ++i)
     {
-        if (game.learned[i])
+        if (game.vocabulary.words[i].learned)
             continue;
         if (remaining == 0)
             return i;
@@ -208,27 +247,39 @@ static int draw_word(void)
     return -1;
 }
 
-static void start_reveal(void)
+static uint64_t add_effect(int cue, SoundClip* clip, uint64_t start)
+{
+    game.cues[cue] = (struct SoundPlayerCue){clip, start, 0, 0, 0, 0};
+    return start + SoundPlayer_clip_frames(clip);
+}
+
+static void start_reveal(int after_lesson)
 {
     int word = draw_word();
     if (word < 0)
-    {
-        game.phase = LOBBY;
         return;
-    }
-    game.learned[word] = 1;
-    ++game.learned_count;
+
+    game.vocabulary.words[word].learned = 1;
+    ++game.vocabulary_revision;
+    record_activity(1);
     game.sign_word = word;
     game.lead_player = -1;
     game.phase = REVEAL;
-    game.sign_start = SoundPlayer_next_frame();
-    game.sign_end = game.sign_start + display_frames(game.vocabulary.sign_ms);
+    schedule_section(0, 0, 0);
+
+    int cue = 0;
+    uint64_t start = SoundPlayer_next_frame();
+    if (after_lesson)
+        start = add_effect(cue++, game.success_sound, start) + display_frames(180);
+    start = add_effect(cue++, game.attention_sound, start) + display_frames(120);
+    start = add_effect(cue++, game.attention_sound, start);
 
     uint64_t gap = display_frames(game.vocabulary.word_gap_ms);
+    game.sign_start = start + gap;
+    game.sign_end = game.sign_start + display_frames(game.vocabulary.sign_ms);
     uint64_t gloss_start = game.sign_end + gap;
-    game.reveal_again = gloss_start + SoundPlayer_clip_frames(game.glosses[word]) + gap;
-    game.live_cue = (struct SoundPlayerCue){game.glosses[word], gloss_start, 0, 0, 0, 0};
-    SoundPlayer_schedule(SOUND_EFFECT, &game.live_cue, 1);
+    game.reveal_again = add_effect(cue++, game.glosses[word], gloss_start) + gap;
+    SoundPlayer_schedule(SOUND_EFFECT, game.cues, cue);
 }
 
 static const char* show_learned_word(const char* name)
@@ -237,7 +288,7 @@ static const char* show_learned_word(const char* name)
         return "{\"result\":\"busy\"}";
 
     for (int i = 0; i < game.vocabulary.word_count; ++i)
-        if (game.learned[i] && !strcmp(game.vocabulary.words[i].name, name))
+        if (game.vocabulary.words[i].learned && !strcmp(game.vocabulary.words[i].name, name))
         {
             schedule_section(0, 0, 0);
             game.sign_word = i;
@@ -296,12 +347,13 @@ static const char* vocabulary_reply(void)
 {
     size_t size = sizeof(game.vocabulary_reply);
     char* reply = game.vocabulary_reply;
-    int length = snprintf(reply, size, "{\"result\":\"ok\",\"learned\":%d,\"words\":[", game.learned_count);
+    int length = snprintf(reply, size, "{\"result\":\"ok\",\"vocabulary_revision\":\"%llu\",\"words\":[",
+                          (unsigned long long)game.vocabulary_revision);
     for (int i = 0; i < game.vocabulary.word_count; ++i)
     {
-        if (!game.learned[i])
-            continue;
         const struct AnimalTalkWord* word = &game.vocabulary.words[i];
+        if (!word->learned)
+            continue;
         const struct AnimalTalkColour* first = &game.vocabulary.colours[word->colours[0]];
         const struct AnimalTalkColour* second = &game.vocabulary.colours[word->colours[1]];
         int written = snprintf(reply + length, size - length,
@@ -313,7 +365,7 @@ static const char* vocabulary_reply(void)
             return "{\"result\":\"invalid\"}";
         length += written;
     }
-    if (game.learned_count)
+    if (learned_count())
         --length;
     strcpy(reply + length, "]}");
     return reply;
@@ -396,17 +448,23 @@ static void finish_response(void)
 
     schedule_section(0, 0, 0);
     if (matches == game.round.note_count)
-        start_reveal();
+        start_reveal(1);
     else
-        game.phase = RESULT;
+    {
+        record_activity(0);
+        game.section_end = add_effect(0, game.failure_sound, SoundPlayer_next_frame());
+        SoundPlayer_schedule(SOUND_EFFECT, game.cues, 1);
+        game.phase = FAILURE;
+    }
 }
 
 static const char* play_tap(int player, char* response, size_t size)
 {
     if (game.lead_player < 0 || player >= game.round.player_count ||
-        game.phase == DEMONSTRATION || game.phase == COUNT_IN)
+        game.phase == DEMONSTRATION || game.phase == COUNT_IN || game.phase == FAILURE)
         return "{\"result\":\"ignored\"}";
 
+    record_activity(0);
     uint64_t start = SoundPlayer_next_frame();
     if (game.phase != RESPONSE)
     {
@@ -476,11 +534,29 @@ static void end_lesson(void)
     game.phase = LOBBY;
 }
 
+static void reset_progress(void)
+{
+    end_lesson();
+    game.progress_expires = 0;
+    for (int i = 0; i < game.vocabulary.word_count; ++i)
+        game.vocabulary.words[i].learned = 0;
+    ++game.vocabulary_revision;
+    memset(game.next_round, 0, sizeof(game.next_round));
+}
+
+static const char* admin_reply(char* response, size_t size)
+{
+    snprintf(response, size,
+             "{\"result\":\"ok\",\"phase\":\"%s\",\"learned\":%d,\"vocabulary_total\":%d}",
+             phase_names[game.phase], learned_count(), game.vocabulary.word_count);
+    return response;
+}
+
 static const char* start_teach(int* player)
 {
     if (game.phase != LOBBY)
         return "{\"result\":\"busy\"}";
-    if (game.learned_count == game.vocabulary.word_count)
+    if (learned_count() == game.vocabulary.word_count)
         return "{\"result\":\"all_learned\"}";
 
     int count = joined_players();
@@ -559,6 +635,25 @@ static const char* handle_request(char* request, char* response, size_t size)
     if (!strcmp(request, "report"))
         return game.report[0] ? game.report : "{\"result\":\"pending\"}";
 
+    if (!strcmp(request, "admin_status"))
+        return admin_reply(response, size);
+    if (!strcmp(request, "admin_reset"))
+    {
+        if (!save_progress(0))
+            return "{\"result\":\"progress_unavailable\"}";
+        reset_progress();
+        return admin_reply(response, size);
+    }
+    if (!strcmp(request, "admin_grant"))
+    {
+        if (game.phase != LOBBY)
+            return "{\"result\":\"busy\"}";
+        if (learned_count() == game.vocabulary.word_count)
+            return "{\"result\":\"all_learned\"}";
+        start_reveal(0);
+        return admin_reply(response, size);
+    }
+
     if (!strcmp(request, "calibration_palette"))
         return palette_reply(response, size);
     static const char preview_prefix[] = "calibration_preview ";
@@ -604,12 +699,16 @@ static const char* handle_request(char* request, char* response, size_t size)
         if (game.lead_player >= 0 && player < game.round.player_count)
             end_lesson();
         game.tokens[player][0] = '\0';
+        record_activity(0);
         return "{\"result\":\"ok\"}";
     }
     else if (!strcmp(request, "tap"))
         return play_tap(player, response, size);
     else if (!strcmp(request, "vocabulary"))
+    {
+        record_activity(0);
         return vocabulary_reply();
+    }
     else if (!strncmp(request, "word:", 5))
     {
         const char* error = show_learned_word(request + 5);
@@ -645,6 +744,8 @@ static const char* handle_request(char* request, char* response, size_t size)
             return "{\"result\":\"wrong_phase\"}";
     }
 
+    if (strcmp(request, "status"))
+        record_activity(0);
     show_state(response, size, player);
     return response;
 }
@@ -677,7 +778,12 @@ static int AnimalTalk_update(int frame, ws2811_t* strip)
     if (game.ready && !SoundPlayer_update(animal_talk_source.current_time))
         game.ready = 0;
 
+    if (game.progress_expires && time(NULL) >= game.progress_expires)
+        reset_progress();
+
     uint64_t audible = SoundPlayer_audible_frame();
+    if (game.phase == FAILURE && audible >= game.section_end)
+        game.phase = RESULT;
     if (game.phase == DEMONSTRATION && audible >= game.section_end)
         game.phase = READY;
     if (game.phase == COUNT_IN && audible >= game.backing_start)
@@ -736,10 +842,10 @@ static int load_assets(void)
     {
         "sound/animal_talk/c5.wav", "sound/animal_talk/g5.wav", "sound/animal_talk/tick.wav"
     };
-    const char* vocabulary_path = getenv("ANIMAL_TALK_VOCABULARY");
-    if (!vocabulary_path || !*vocabulary_path)
-        vocabulary_path = "animal_talk/vocabulary.ini";
-    if (!AnimalTalk_load_vocabulary(vocabulary_path, &game.vocabulary) ||
+    game.vocabulary_path = getenv("ANIMAL_TALK_VOCABULARY");
+    if (!game.vocabulary_path || !*game.vocabulary_path)
+        game.vocabulary_path = "animal_talk/vocabulary.ini";
+    if (!AnimalTalk_load_vocabulary(game.vocabulary_path, &game.vocabulary) ||
         !AnimalTalk_load_rounds("animal_talk/rounds.ini", &game.rounds))
         return 0;
 
@@ -750,6 +856,16 @@ static int load_assets(void)
         if (!game.sounds[i])
             return 0;
     }
+    game.success_sound = SoundPlayer_load_clip("sound/level_cleared.wav");
+    game.failure_sound = SoundPlayer_load_clip("sound/level_failed.wav");
+    game.attention_sound = SoundPlayer_load_clip("sound/m3_tick.wav");
+    if (!game.success_sound)
+        game.success_sound = game.sounds[1];
+    if (!game.failure_sound)
+        game.failure_sound = game.sounds[0];
+    if (!game.attention_sound)
+        game.attention_sound = game.sounds[TICK_SAMPLE];
+
     for (int i = 0; i < game.vocabulary.word_count; ++i)
     {
         game.glosses[i] = SoundPlayer_load_clip(game.vocabulary.words[i].wav);
@@ -802,7 +918,24 @@ static void AnimalTalk_init(int n_leds, int time_speed, uint64_t now)
 
     const char* device = getenv("ANIMAL_TALK_PCM");
     if (load_assets())
+    {
+        game.progress_path = getenv("ANIMAL_TALK_PROGRESS");
+        if (!game.progress_path || !*game.progress_path)
+        {
+            game.progress_path = "animal_talk/progress";
+#ifndef __linux__
+            FILE* config = fopen("animal_talk/rounds.ini", "r");
+            if (config)
+                fclose(config);
+            else
+                game.progress_path = "../animal_talk/progress";
+#endif
+        }
+        game.progress_expires = AnimalTalk_read_progress(game.progress_path, game.vocabulary_path,
+                                                         &game.vocabulary, time(NULL));
+        game.vocabulary_revision = now;
         game.ready = SoundPlayer_init(device && *device ? device : NULL, now);
+    }
 }
 
 static void AnimalTalk_construct(void)

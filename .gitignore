@@ -19,6 +19,8 @@ geometry.xlsx
 *.vcxproj.filters
 *.idb
 sound/*.wav
+/animal_talk/progress
+/animal_talk/progress.tmp
 LEDs/sound/
 LEDs/rad_game/config_rad
 TempoTracker/x64/

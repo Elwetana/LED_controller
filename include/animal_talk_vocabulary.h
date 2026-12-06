@@ -29,6 +29,7 @@ struct AnimalTalkWord
     char gloss[48];
     char wav[160];
     int colours[2];
+    int learned;
 };
 
 struct AnimalTalkCluePart

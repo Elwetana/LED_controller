@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.17 — vocabulary replay and lesson rotation
+**Version:** 0.18 — lesson feedback, progress and tree controls
 
 **Date:** 2026-12-05  
 **Status:** M1 and two-player M2 tested on the tree. The sample Show, Teach and Vocabulary flow is implemented.
@@ -266,7 +266,7 @@ Implement Showing, Teaching, shared vocabulary, word reveal, and the private con
 
 **Show** plays the sample clue once, silently. Any joined player can request it when idle. **Teach** starts a music lesson led by the requester. The lead can play or repeat the demonstration, start the reply, retry after a miss, or end the lesson while waiting. The sample has two charts for each group size from two to six. A round with `players = N` uses role names `P1` through `PN`; every role needs at least one note. The first Teach lesson for a group size uses the configured round if it matches, or the first available chart for that size. Subsequent lessons rotate through that size's charts in file order. Repeating a demonstration or retrying a response uses the current chart. Players can use their pads during lessons. A player joining during a lesson can take part in the next one.
 
-The provisional success rule requires a match for every expected note within the configured timing window. Extra taps are reported in the browser console. On success the tree draws one unlearned word, displays its sign, plays its Czech WAV, and displays the sign again. All joined phones can open **Vocabulary** to see the learned signs and glosses. When the tree is idle, each learned entry can display its sign silently for the configured sign duration. Learned words survive phone reconnection and reset when the Animal Talk source is re-entered or the controller restarts. After every word has been learned, Show and Vocabulary remain available.
+The provisional success rule requires a match for every expected note within the configured timing window. Extra taps are reported in the browser console. On success the tree draws one unlearned word, displays its sign, plays its Czech WAV, and displays the sign again. All joined phones can open **Vocabulary** to see the learned signs and glosses. When the tree is idle, each learned entry can display its sign silently for the configured sign duration. Learned words survive phone reconnection, source changes, and controller restarts. Progress expires 60 minutes after the last accepted game interaction. Background status checks do not extend the session. Returning to Animal Talk opens the lobby with any saved words. After every word has been learned, Show and Vocabulary remain available.
 
 The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample palette, words and clue. The four settings below reload when Animal Talk is re-entered.
 
@@ -279,9 +279,15 @@ The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample p
 
 Use a UTF-8 vocabulary INI. Each word line gives its identifier, a WAV path relative to the INI, two palette names, and an optional written gloss for the phones. Colour values use `0xRRGGBB`. Each `[part]` begins with its zero-based `order` and lists its word IDs in reading order. To use private content, point the controller service's `ANIMAL_TALK_VOCABULARY` environment variable at the private INI and place its WAV files alongside it. The controller sends only learned entries to the HTTP server.
 
-#### Tuning the palettes on the tree
+#### Feedback, progress and calibration
 
-The unlinked `/animal_talk_calibration.html` page reads the active rhythm and language palettes from the controller. Start Animal Talk on the tree and open the page directly. The palettes load when the page opens. Press a swatch to light the strip in that colour, or use the custom controls to compare two colours in alternating blocks. The previews use the configured block length, run for five seconds and can be stopped or replaced. Show and Teach are available again once the preview ends. Calibration requests cannot replace a clue, reveal or lesson.
+Animal Talk opens from its regular button on the tree controls. The in-page controls and the direct `/animal_talk.html` page use the same panel and script.
+
+After a Teach attempt, the controller plays the existing `sound/level_cleared.wav` or `sound/level_failed.wav`. Before displaying a newly learned sign, it plays two `sound/m3_tick.wav` cues to draw attention to the tree. The bundled pitches and tick cover installs without those older WAVs.
+
+Progress is saved in the controller checkout at `animal_talk/progress`. To place it elsewhere, set `ANIMAL_TALK_PROGRESS` on the controller service. The progress file is local to the vocabulary INI in use. The admin page's **Give a word** button reveals one random unlearned word when the tree is idle. **Reset game** clears the group's progress and restarts the lobby after confirmation.
+
+The unlinked admin page at `/animal_talk_calibration.html` also reads the active rhythm and language palettes from the controller. Start Animal Talk on the tree and open the page directly. The palettes load when the page opens. Press a swatch to light the strip in that colour, or use the custom controls to compare two colours in alternating blocks. The previews use the configured block length, run for five seconds and can be stopped or replaced. Show and Teach are available again once the preview ends. Calibration requests cannot replace a clue, reveal or lesson.
 
 Preview values are temporary. To keep a colour, copy its `0xRRGGBB` value to the active vocabulary INI. Use `[rhythm_colours]` for the musical BLUE, RED and GOLD and `[colours]` for the language palette. Older configs default to the original rhythm colours. Re-enter Animal Talk to reload the file.
 
@@ -335,3 +341,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.15 | 2026-12-05 | Removed the calibration key and service setup. The unlinked page loads directly. |
 | 0.16 | 2026-12-05 | Moved the Animal Talk game logic and INI files into the top-level `animal_talk` folder. |
 | 0.17 | 2026-12-05 | Limited pads to Teach, added standalone display of learned signs, and rotated lesson charts by group size. |
+| 0.18 | 2026-12-06 | Added Teach feedback and reveal cues, hour-long progress, admin controls, and a regular Animal Talk source button. |

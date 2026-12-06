@@ -130,6 +130,9 @@
     <ClCompile Include="..\animal_talk\animal_talk_vocabulary.c">
       <Filter>Animal Talk</Filter>
     </ClCompile>
+    <ClCompile Include="..\animal_talk\animal_talk_progress.c">
+      <Filter>Animal Talk</Filter>
+    </ClCompile>
     <ClCompile Include="..\animal_talk\animal_talk_rounds.c">
       <Filter>Animal Talk</Filter>
     </ClCompile>
@@ -274,6 +277,9 @@
       <Filter>Include</Filter>
     </ClInclude>
     <ClInclude Include="..\include\animal_talk_vocabulary.h">
+      <Filter>Include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\animal_talk_progress.h">
       <Filter>Include</Filter>
     </ClInclude>
     <ClInclude Include="..\include\animal_talk_rounds.h">
