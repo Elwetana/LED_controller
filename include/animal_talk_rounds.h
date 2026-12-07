@@ -3,11 +3,23 @@
 
 #include <stdint.h>
 
-enum { ANIMAL_TALK_MAX_NOTES = 64, ANIMAL_TALK_MAX_PLAYERS = 6, ANIMAL_TALK_MAX_ROUNDS = 32 };
+enum
+{
+    ANIMAL_TALK_MAX_NOTES = 64,
+    ANIMAL_TALK_MAX_PITCHES = 64,
+    ANIMAL_TALK_PITCH_NAME_SIZE = 24,
+    ANIMAL_TALK_MAX_ROUNDS = 32
+};
+
+struct AnimalTalkPitch
+{
+    char name[ANIMAL_TALK_PITCH_NAME_SIZE];
+    char wav[160];
+};
 
 struct AnimalTalkNote
 {
-    int player;
+    int pitch;
     uint64_t offset_frames;
     uint64_t duration_frames;
 };
@@ -15,7 +27,6 @@ struct AnimalTalkNote
 struct AnimalTalkRound
 {
     int number;
-    int player_count;
     char backing[160];
     uint64_t start_frame;
     uint64_t end_frame;
@@ -29,6 +40,8 @@ struct AnimalTalkRounds
 {
     int count;
     int preferred;
+    int pitch_count;
+    struct AnimalTalkPitch pitches[ANIMAL_TALK_MAX_PITCHES];
     struct AnimalTalkRound entries[ANIMAL_TALK_MAX_ROUNDS];
 };
 

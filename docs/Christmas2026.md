@@ -1,8 +1,9 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.20 — modular tree controls
+**Version:** 0.26 — INI-relative audio and dedicated lesson planner
 
-**Date:** 2026-12-05  
+**Date:** 2026-12-07
+
 **Status:** M1 and two-player M2 tested on the tree. The sample Show, Teach and Vocabulary flow is implemented.
 
 **Intended repository location:** `LED_controller/docs/Christmas2026.md`
@@ -128,9 +129,9 @@ Phases and progress are owned by the controller. The exact sequence of readiness
 
 Use a mixture of short excerpts from familiar tunes and original music, with offline arrangements. Familiar tunes may be recognizable even to people who cannot identify pitches by name. Jingle Bells was discussed as a good example; other candidates include Ode to Joy and traditional Christmas melodies. Use public-domain compositions or appropriately licensed/original material, and create our own recordings/arrangements rather than copying protected modern recordings.
 
-**Proposed:** Define melodies and timings offline. Choose excerpts with enough note events and pitch variety for the current player count. Assign colours dynamically if useful, preserving the original pitches and rhythm. Every assigned pair must occur. Prefer different colours on adjacent notes, especially when pitch changes; minimize repeated colours rather than imposing a hard constraint that rules out good tunes. Repetition of the same pitch across different players is allowed. Avoid adding arbitrary pitches or disrupting a familiar melody simply to fit an allocation.
+**Agreed:** Define melodies and timings offline. Choose excerpts with enough note events and pitch variety for the current player count. Teach assigns the pads and colours at the start of the lesson. A pitch change requires a colour change. The two halves of a split pad and two pads sharing a pitch also require different colours. Consecutive repetitions on the same pad can keep its colour.
 
-A feasible allocation must be checked before the lesson: number of distinct pitches used cannot exceed the number of single-pair players unless the melody is adapted or the rule is changed; each used pitch needs at least one player, and there must be enough events and distinct pairs to involve everybody. For a pitch with k events and c available colours, at most min(k,c) players can be allocated to that pitch. Select another phrase when constraints cannot be met. No commitment yet to a particular allocation algorithm or fixed repertoire.
+A round needs at least half as many distinct pitches as players, rounded up, and at most twice as many. Each player and each assigned pad needs a turn. A pitch can be shared by two players if it occurs at least twice. Select another phrase when the available colours and turns cannot satisfy the lesson rules.
 
 ### 4.4 Lighting and note length
 
@@ -254,7 +255,7 @@ The demonstration and response both start with four metronome ticks and use the 
 
 The default round uses a provisional 150 ms matching window around each expected onset. The browser console logs each scored tap and one report per round, with matched, missed, and extra notes. Matched taps include their signed error from the expected onset. Extra taps include the pitch and time from the start of the response backing. The round report retains the first 64 extra-tap details and counts all extras. There is no success threshold in this prototype. The two-player M2 flow has been tested on the tree.
 
-The controller reads [rounds.ini](../animal_talk/rounds.ini) each time Animal Talk starts. The `[animal_talk]` section selects a numbered round. Switch away and back to apply edits without rebuilding. Each round sets a backing WAV path relative to the controller working directory, start and end within the WAV in milliseconds, timing tolerance in milliseconds, and BPM for the count-in and live note cutoffs. The note entries give the pitch, the onset in milliseconds from the start of the excerpt, and the demonstration duration in milliseconds. Use C5 and G5 for the current two players. Keep the notes in chronological order and within the excerpt. Response taps continue to sound through the end of their current beat.
+The controller reads [rounds.ini](../animal_talk/rounds.ini) each time Animal Talk starts. Switch away and back to apply edits without rebuilding. In `[notes]`, map each pitch name to its WAV file. Relative paths for pitch and backing WAVs start in the directory containing `rounds.ini`. Each round sets the backing WAV, start and end within that WAV in milliseconds, timing tolerance in milliseconds, and BPM for the count-in and live note cutoffs. A `note = C5, 500, 250` entry plays C5 for 250 milliseconds starting 500 milliseconds into the excerpt. Each round can use its own set of notes. Keep the notes in chronological order, within the excerpt, and free of overlaps. Response taps continue to sound through the end of their current beat.
 
 Rounds 1 and 2 use the first and second bars of the same WAV. The round report's `config_round` field identifies the selected definition, and the report includes its configured tolerance in milliseconds.
 
@@ -264,11 +265,13 @@ Implement Showing, Teaching, shared vocabulary, word reveal, and the private con
 
 #### M3 implementation
 
-**Show** plays the sample clue once, silently. Any joined player can request it when idle. **Teach** starts a music lesson led by the requester. The lead can play or repeat the demonstration, start the reply, retry after a miss, or end the lesson while waiting. The sample has two charts for each group size from two to six. A round with `players = N` uses role names `P1` through `PN`; every role needs at least one note. The first Teach lesson for a group size uses the configured round if it matches, or the first available chart for that size. Subsequent lessons rotate through that size's charts in file order. Repeating a demonstration or retrying a response uses the current chart. Players can use their pads during lessons. A player joining during a lesson can take part in the next one.
+**Show** plays a clue once, silently. Any joined player with a clue can request their own when idle. **Teach** starts a music lesson led by the requester. The lead can play or repeat the demonstration, start the reply, retry after a miss, or end the lesson while waiting. The controller tries the starting round named under `[animal_talk]` and cycles through the rounds in file order for each group size. It skips any round that cannot give everyone a turn with the available colours and at most two pads per person. Teach is unavailable when no round fits.
+
+Teach assigns pads when the lesson starts. With fewer pitches than players, it shares the most frequent pitches first and tries alternating their occurrences. It tries other ways to distribute the occurrences or other shared pitches if necessary. With more pitches than players, some players get two pads side by side. Teach shuffles the players and palette colours when applying a valid assignment. The tree shows the sounding pad's colour during the demonstration, and the phone highlights that pad. Demonstration and response retries keep the assignment. A player joining during a lesson can take part in the next one.
 
 The provisional success rule requires a match for every expected note within the configured timing window. Extra taps are reported in the browser console. On success the tree draws one unlearned word, displays its sign, plays its Czech WAV, and displays the sign again. All joined phones can open **Vocabulary** to see the learned signs and glosses. When the tree is idle, each learned entry can display its sign silently for the configured sign duration. Learned words survive phone reconnection, source changes, and controller restarts. Progress expires 60 minutes after the last accepted game interaction. Background status checks do not extend the session. Returning to Animal Talk opens the lobby with any saved words. After every word has been learned, Show and Vocabulary remain available.
 
-The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample palette, words and clue. The four settings below reload when Animal Talk is re-entered.
+The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample palette, words and personal clues. The four settings below reload when Animal Talk is re-entered.
 
 | Setting in `[display]` | Sample | Meaning |
 |---|---:|---|
@@ -277,7 +280,30 @@ The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample p
 | `word_gap_ms` | 250 | Dark pause between words in one clue part and on either side of the spoken gloss |
 | `part_gap_ms` | 750 | Dark pause between clue parts |
 
-Use a UTF-8 vocabulary INI. Each word line gives its identifier, a WAV path relative to the INI, two palette names, and an optional written gloss for the phones. Colour values use `0xRRGGBB`. Each `[part]` begins with its zero-based `order` and lists its word IDs in reading order. To use private content, point the controller service's `ANIMAL_TALK_VOCABULARY` environment variable at the private INI and place its WAV files alongside it. The controller sends only learned entries to the HTTP server.
+Use a UTF-8 vocabulary INI. Add a `word` line for each entry. Each line gives its identifier, a WAV path relative to the INI, two palette names, and an optional written gloss for the phones. Colour values use `0xRRGGBB`. To use private content, point the controller service's `ANIMAL_TALK_VOCABULARY` environment variable at the private INI and place its WAV files alongside it. The controller sends only learned entries to the HTTP server.
+
+#### Introduction and personal clues
+
+The optional `[intro]` WAV plays once per saved session when Animal Talk starts. Join is available during the recording. The phone's **Rules** panel explains the actions and shows the grouping signs. Any joined player can replay the audio when the tree is idle.
+
+The `[clues]` section supplies `join_prompt`, the question shown on the Join screen. Python folds case and removes whitespace and diacritics before passing the answer to the controller. Use the resulting key as the suffix of a `[clue.<key>]` section. Keys accept up to 23 lowercase ASCII letters, digits, hyphens or underscores. For example, `Sněžná sova` matches `[clue.sneznasova]`. Joining as a helper gives access to Teach and Vocabulary. A matching answer also enables **Show** for that player's clue. The whole group watches the same tree.
+
+```ini
+[grammar]
+open = TEAL, TEAL
+close = PURPLE, PURPLE
+
+[clues]
+join_prompt = Jaké je tvoje zvíře?
+
+[clue.sneznasova]
+words = (ABOVE) (SMALL WATER)
+
+[clue.vlk]
+words = (HOME (BIG WATER))
+```
+
+Parentheses display the two reserved signs. The longer pause separates top-level groups. Use repeated `words` lines for longer expressions. The Teach pool contains the union of the content words used in the personal clues. Players see the group signs from the start.
 
 #### Feedback, progress and calibration
 
@@ -289,7 +315,9 @@ Progress is saved in the controller checkout at `animal_talk/progress`. To place
 
 The unlinked admin page at `/animal_talk_calibration.html` also reads the active rhythm and language palettes from the controller. Start Animal Talk on the tree and open the page directly. The palettes load when the page opens. Press a swatch to light the strip in that colour, or use the custom controls to compare two colours in alternating blocks. The previews use the configured block length, run for five seconds and can be stopped or replaced. Show and Teach are available again once the preview ends. Calibration requests cannot replace a clue, reveal or lesson.
 
-Preview values are temporary. To keep a colour, copy its `0xRRGGBB` value to the active vocabulary INI. Use `[rhythm_colours]` for the musical BLUE, RED and GOLD and `[colours]` for the language palette. Older configs default to the original rhythm colours. Re-enter Animal Talk to reload the file.
+Preview values are temporary. To keep a colour, copy its `0xRRGGBB` value to the active vocabulary INI. Use `[colours]` for language signs and `[rhythm_colours]` for musical pads and notes. Define up to 16 distinct colours in each palette. Rhythm colour names can include spaces and Czech letters.
+
+Teach uses the palette in `[rhythm_colours]` to colour each lesson. If you have an older INI, remove the `[rhythm_roles]` section. The controller supports up to six joined players.
 
 ### M4 — Content and final playtest
 
@@ -311,6 +339,14 @@ Prepare the selected repertoire, voice cues, final private vocabulary and crypti
 | Persistence | What survives mode changes, controller/server restart, game reset and rejoining |
 | Private content | Actual clue and vocabulary, excluded assets and local deployment mechanism |
 | Development | Existing build/test workflow and any local divergences, precise source/API changes after inspection |
+
+### Tree controls TODO
+
+These follow-ups can wait until Animal Talk is finished.
+
+- [ ] Investigate why **Load colours** gives no visible result and make the result or error clear in the menu.
+- [ ] Tell players when a mode requires a connected gamepad. Add controller reporting where needed to distinguish a missing gamepad from a game waiting to start.
+- [ ] Open the LED Painter editor directly from its mode button, either in the same page like Animal Talk or in a dedicated editor window.
 
 ## 9. Development and specification workflow
 
@@ -344,3 +380,9 @@ When revising this document, increment the version/date, record substantive chan
 | 0.18 | 2026-12-06 | Added Teach feedback and reveal cues, hour-long progress, admin controls, and a regular Animal Talk source button. |
 | 0.19 | 2026-12-06 | Made the Animal Talk screen replace the tree menu until players return to Tree controls. |
 | 0.20 | 2026-12-06 | Built the refreshed tree menu from JavaScript source modules, with Animal Talk supplying its own screen and styling. |
+| 0.21 | 2026-12-06 | Recorded the deferred colour loading, gamepad feedback and Painter launch work. |
+| 0.22 | 2026-12-06 | Added the spoken introduction, family-question joins, personal clues, and nested grouping signs. |
+| 0.23 | 2026-12-06 | Made rhythm palette names, colours and per-role assignments explicit in the vocabulary INI. |
+| 0.24 | 2026-12-06 | Moved pitch WAV mappings into the round configuration and assigned notes and one or two pads per player when Teach starts. |
+| 0.25 | 2026-12-07 | Assigned colours per pad at the start of Teach, with pitch-change constraints, shared pitches, and separate colours for split pads. |
+| 0.26 | 2026-12-07 | Counted vocabulary entries from their word lines, resolved relative WAV paths from each INI, and moved lesson planning into its own C module. |

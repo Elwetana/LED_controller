@@ -180,6 +180,7 @@ xcopy /y $(ProjectDir)..\rad_game\config_rad  $(ProjectDir)\rad_game\</Command>
     <ClCompile Include="..\common\ip_source.c" />
     <ClCompile Include="..\common\paint_source.c" />
     <ClCompile Include="..\common\animal_talk_source.c" />
+    <ClCompile Include="..\animal_talk\animal_talk_lesson.c" />
     <ClCompile Include="..\animal_talk\animal_talk_progress.c" />
     <ClCompile Include="..\animal_talk\animal_talk_rounds.c" />
     <ClCompile Include="..\animal_talk\animal_talk_vocabulary.c" />
@@ -259,7 +260,9 @@ xcopy /y $(ProjectDir)..\rad_game\config_rad  $(ProjectDir)\rad_game\</Command>
     <ClInclude Include="..\include\oscillators.h" />
     <ClInclude Include="..\include\paint_input_handler.h" />
     <ClInclude Include="..\include\paint_source.h" />
+    <ClInclude Include="..\animal_talk\animal_talk_fields.h" />
     <ClInclude Include="..\include\animal_talk_source.h" />
+    <ClInclude Include="..\include\animal_talk_lesson.h" />
     <ClInclude Include="..\include\animal_talk_progress.h" />
     <ClInclude Include="..\include\animal_talk_rounds.h" />
     <ClInclude Include="..\include\animal_talk_vocabulary.h" />

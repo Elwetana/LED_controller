@@ -7,20 +7,24 @@ enum
 {
     ANIMAL_TALK_MAX_WORDS = 32,
     ANIMAL_TALK_MAX_COLOURS = 16,
-    ANIMAL_TALK_MAX_PARTS = 16
+    ANIMAL_TALK_COLOUR_NAME_SIZE = 24,
+    ANIMAL_TALK_MAX_CLUES = 16,
+    ANIMAL_TALK_MAX_SIGNS = 512,
+    ANIMAL_TALK_OPEN_GROUP = ANIMAL_TALK_MAX_WORDS,
+    ANIMAL_TALK_CLOSE_GROUP
 };
 
-enum AnimalTalkRhythmColour
-{
-    ANIMAL_TALK_BLUE, ANIMAL_TALK_RED, ANIMAL_TALK_GOLD, ANIMAL_TALK_RHYTHM_COLOUR_COUNT
-};
-
-extern const char* const AnimalTalk_rhythm_colour_names[ANIMAL_TALK_RHYTHM_COLOUR_COUNT];
 
 struct AnimalTalkColour
 {
-    char name[24];
+    char name[ANIMAL_TALK_COLOUR_NAME_SIZE];
     uint32_t rgb;
+};
+
+struct AnimalTalkPalette
+{
+    int count;
+    struct AnimalTalkColour colours[ANIMAL_TALK_MAX_COLOURS];
 };
 
 struct AnimalTalkWord
@@ -30,12 +34,20 @@ struct AnimalTalkWord
     char wav[160];
     int colours[2];
     int learned;
+    int teachable;
 };
 
-struct AnimalTalkCluePart
+struct AnimalTalkClueSign
 {
-    int word_count;
-    int words[ANIMAL_TALK_MAX_WORDS];
+    int sign;
+    int part_start;
+};
+
+struct AnimalTalkClue
+{
+    char id[24];
+    int sign_count;
+    struct AnimalTalkClueSign signs[ANIMAL_TALK_MAX_SIGNS];
 };
 
 struct AnimalTalkVocabulary
@@ -44,15 +56,21 @@ struct AnimalTalkVocabulary
     int sign_ms;
     int word_gap_ms;
     int part_gap_ms;
-    int colour_count;
-    struct AnimalTalkColour colours[ANIMAL_TALK_MAX_COLOURS];
-    uint32_t rhythm_colours[ANIMAL_TALK_RHYTHM_COLOUR_COUNT];
+    struct AnimalTalkPalette language;
+    struct AnimalTalkPalette rhythm;
     int word_count;
     struct AnimalTalkWord words[ANIMAL_TALK_MAX_WORDS];
-    int part_count;
-    struct AnimalTalkCluePart parts[ANIMAL_TALK_MAX_PARTS];
+    int teachable_count;
+    char intro_wav[160];
+    char join_prompt[96];
+    int has_groups;
+    int group_colours[2][2];
+    int clue_count;
+    struct AnimalTalkClue clues[ANIMAL_TALK_MAX_CLUES];
 };
 
+int AnimalTalk_find_word(const struct AnimalTalkVocabulary* vocabulary, const char* name);
+int AnimalTalk_find_clue(const struct AnimalTalkVocabulary* vocabulary, const char* id);
 int AnimalTalk_load_vocabulary(const char* path, struct AnimalTalkVocabulary* vocabulary);
 
 #endif

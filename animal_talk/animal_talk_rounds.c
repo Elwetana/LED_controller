@@ -1,6 +1,5 @@
 #define _CRT_SECURE_NO_WARNINGS
 
-#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -8,45 +7,34 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "animal_talk_fields.h"
 #include "animal_talk_rounds.h"
 #include "ini.h"
 #include "sound_player.h"
 
-enum RoundFields
-{
-    HAS_BACKING = 1, HAS_START = 2, HAS_END = 4, HAS_TOLERANCE = 8, HAS_BPM = 16, HAS_PLAYERS = 32,
-    REQUIRED_FIELDS = HAS_BACKING | HAS_START | HAS_END | HAS_TOLERANCE | HAS_BPM
-};
-
 struct RoundEntry
 {
     struct AnimalTalkRound round;
-    unsigned int fields;
+    int start_ms;
+    int end_ms;
+    int tolerance_ms;
 };
 
 struct RoundReader
 {
+    struct AnimalTalkRounds* rounds;
     int active;
     int count;
     struct RoundEntry entries[ANIMAL_TALK_MAX_ROUNDS];
 };
 
-static const char* skip_space(const char* text)
+static int read_integer(const char* text, int min, int max, int* value)
 {
-    while (isspace((unsigned char)*text))
-        ++text;
-    return text;
-}
-
-static int read_integer(const char** text, int* value)
-{
-    const char* start = *text;
     char* end;
     errno = 0;
-    long parsed = strtol(start, &end, 10);
-    if (start == end || errno || parsed < 0 || parsed > INT_MAX)
+    long parsed = strtol(text, &end, 10);
+    if (text == end || errno || parsed < min || parsed > max || *skip_field_space(end))
         return 0;
-    *text = skip_space(end);
     *value = (int)parsed;
     return 1;
 }
@@ -56,33 +44,52 @@ static uint64_t ms_to_frames(uint64_t ms)
     return (ms * SOUND_PLAYER_SAMPLE_RATE + 500) / 1000;
 }
 
-static int read_note(struct AnimalTalkRound* round, const char* value)
+static int get_pitch(struct AnimalTalkRounds* rounds, const char* name)
 {
-    value = skip_space(value);
-    const char* comma = strchr(value, ',');
-    if (!comma || round->note_count >= ANIMAL_TALK_MAX_NOTES)
+    size_t length = strlen(name);
+    if (!length || length >= ANIMAL_TALK_PITCH_NAME_SIZE ||
+        strspn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+#-") != length)
+        return -1;
+    for (int i = 0; i < rounds->pitch_count; ++i)
+        if (!strcmp(rounds->pitches[i].name, name))
+            return i;
+    if (rounds->pitch_count == ANIMAL_TALK_MAX_PITCHES)
+        return -1;
+    int pitch = rounds->pitch_count++;
+    strcpy(rounds->pitches[pitch].name, name);
+    return pitch;
+}
+
+static int read_pitch_wav(struct AnimalTalkRounds* rounds, const char* name, const char* value)
+{
+    int index = get_pitch(rounds, name);
+    if (index < 0)
+        return 0;
+    struct AnimalTalkPitch* pitch = &rounds->pitches[index];
+    if (pitch->wav[0] || !*value || strlen(value) >= sizeof(pitch->wav))
+        return 0;
+    strcpy(pitch->wav, value);
+    return 1;
+}
+
+static int read_note(struct AnimalTalkRounds* rounds, struct AnimalTalkRound* round, const char* value)
+{
+    char name[ANIMAL_TALK_PITCH_NAME_SIZE];
+    char offset[INI_MAX_LINE], duration[INI_MAX_LINE];
+    if (round->note_count >= ANIMAL_TALK_MAX_NOTES ||
+        !read_comma_field(&value, name, sizeof(name)) ||
+        !read_comma_field(&value, offset, sizeof(offset)) ||
+        !read_comma_field(&value, duration, sizeof(duration)) || value)
         return 0;
 
-    const char* end_pitch = comma;
-    while (end_pitch > value && isspace((unsigned char)end_pitch[-1]))
-        --end_pitch;
-    size_t length = end_pitch - value;
-    int player = -1;
-    if (length == 2 && value[0] == 'P' && value[1] >= '1' && value[1] < '1' + ANIMAL_TALK_MAX_PLAYERS)
-        player = value[1] - '1';
-    else if (length == 2 && !strncmp(value, "C5", length))
-        player = 0;
-    else if (length == 2 && !strncmp(value, "G5", length))
-        player = 1;
-
-    const char* times = comma + 1;
+    int pitch = get_pitch(rounds, name);
     int offset_ms, duration_ms;
-    if (player < 0 || !read_integer(&times, &offset_ms) || *times++ != ',' ||
-        !read_integer(&times, &duration_ms) || *times || !duration_ms)
+    if (pitch < 0 || !read_integer(offset, 0, INT_MAX, &offset_ms) ||
+        !read_integer(duration, 1, INT_MAX, &duration_ms))
         return 0;
 
     struct AnimalTalkNote* note = &round->notes[round->note_count++];
-    note->player = player;
+    note->pitch = pitch;
     note->offset_frames = ms_to_frames(offset_ms);
     note->duration_frames = ms_to_frames((uint64_t)offset_ms + duration_ms) - note->offset_frames;
     return 1;
@@ -98,18 +105,20 @@ static struct RoundEntry* get_round(struct RoundReader* reader, int number)
         return NULL;
     struct RoundEntry* entry = &reader->entries[reader->count++];
     entry->round.number = number;
-    entry->round.player_count = 2;
+    entry->start_ms = entry->end_ms = entry->tolerance_ms = -1;
     return entry;
 }
 
 static int read_config(void* user, const char* section, const char* name, const char* value)
 {
     struct RoundReader* reader = user;
+    if (!strcmp(section, "notes"))
+        return read_pitch_wav(reader->rounds, name, value);
     if (!strcmp(section, "animal_talk"))
     {
         int selected;
         if (strcmp(name, "round") || reader->active ||
-            !read_integer(&value, &selected) || *value || !selected)
+            !read_integer(value, 1, INT_MAX, &selected))
             return 0;
         reader->active = selected;
         return 1;
@@ -119,7 +128,7 @@ static int read_config(void* user, const char* section, const char* name, const 
         return 0;
     const char* id = section + 6;
     int number;
-    if (!read_integer(&id, &number) || *id || !number)
+    if (!read_integer(id, 1, INT_MAX, &number))
         return 0;
 
     struct RoundEntry* entry = get_round(reader, number);
@@ -128,91 +137,54 @@ static int read_config(void* user, const char* section, const char* name, const 
     struct AnimalTalkRound* round = &entry->round;
 
     if (!strcmp(name, "note"))
-        return read_note(round, value);
-    if (!strcmp(name, "players"))
-    {
-        int count;
-        if ((entry->fields & HAS_PLAYERS) || !read_integer(&value, &count) || *value ||
-            count < 2 || count > ANIMAL_TALK_MAX_PLAYERS)
-            return 0;
-        entry->fields |= HAS_PLAYERS;
-        round->player_count = count;
-        return 1;
-    }
+        return read_note(reader->rounds, round, value);
+    if (!strcmp(name, "start_ms"))
+        return entry->start_ms < 0 && read_integer(value, 0, INT_MAX, &entry->start_ms);
+    if (!strcmp(name, "end_ms"))
+        return entry->end_ms < 0 && read_integer(value, 0, INT_MAX, &entry->end_ms);
+    if (!strcmp(name, "tolerance_ms"))
+        return entry->tolerance_ms < 0 && read_integer(value, 0, INT_MAX, &entry->tolerance_ms);
     if (!strcmp(name, "backing"))
     {
-        size_t length = strlen(value);
-        if ((entry->fields & HAS_BACKING) || !length || length >= sizeof(round->backing))
+        if (round->backing[0] || !*value || strlen(value) >= sizeof(round->backing))
             return 0;
-        memcpy(round->backing, value, length + 1);
-        entry->fields |= HAS_BACKING;
+        strcpy(round->backing, value);
         return 1;
     }
     if (!strcmp(name, "bpm"))
     {
         char* end;
         double bpm = strtod(value, &end);
-        if ((entry->fields & HAS_BPM) || end == value || *skip_space(end) || !(bpm > 0))
+        if (round->beat_frames || end == value || *skip_field_space(end) || !(bpm > 0))
             return 0;
         double frames = (60.0 * SOUND_PLAYER_SAMPLE_RATE) / bpm;
         if (!(frames >= 1 && frames <= UINT_MAX))
             return 0;
         round->beat_frames = (uint64_t)llround(frames);
-        entry->fields |= HAS_BPM;
         return 1;
     }
-
-    unsigned int field;
-    uint64_t* destination;
-    if (!strcmp(name, "start_ms"))
-    {
-        field = HAS_START;
-        destination = &round->start_frame;
-    }
-    else if (!strcmp(name, "end_ms"))
-    {
-        field = HAS_END;
-        destination = &round->end_frame;
-    }
-    else if (!strcmp(name, "tolerance_ms"))
-    {
-        field = HAS_TOLERANCE;
-        destination = &round->tolerance_frames;
-    }
-    else
-        return 0;
-
-    int ms;
-    if ((entry->fields & field) || !read_integer(&value, &ms) || *value)
-        return 0;
-    *destination = ms_to_frames(ms);
-    entry->fields |= field;
-    return 1;
+    return 0;
 }
 
 static int validate_round(struct RoundEntry* entry)
 {
     struct AnimalTalkRound* round = &entry->round;
-    if ((entry->fields & REQUIRED_FIELDS) != REQUIRED_FIELDS || !round->note_count || round->start_frame >= round->end_frame)
+    if (!round->backing[0] || !round->beat_frames || !round->note_count ||
+        entry->start_ms < 0 || entry->end_ms <= entry->start_ms || entry->tolerance_ms < 0)
     {
         fprintf(stderr, "Animal Talk config: round.%d requires a backing, valid start/end, tolerance, BPM and notes\n",
                 round->number);
         return 0;
     }
 
+    round->start_frame = ms_to_frames(entry->start_ms);
+    round->end_frame = ms_to_frames(entry->end_ms);
+    round->tolerance_frames = ms_to_frames(entry->tolerance_ms);
     uint64_t duration = round->end_frame - round->start_frame;
     uint64_t previous_end = 0;
-    unsigned int roles = 0;
     for (int i = 0; i < round->note_count; ++i)
     {
         struct AnimalTalkNote* note = &round->notes[i];
-        if (note->player >= round->player_count)
-        {
-            fprintf(stderr, "Animal Talk config: round.%d note %d has a role outside its player count\n",
-                    round->number, i + 1);
-            return 0;
-        }
-        roles |= 1u << note->player;
         uint64_t end = note->offset_frames + note->duration_frames;
         /* Independent rounding of WAV endpoints can shorten an excerpt by one frame. */
         if (end == duration + 1)
@@ -228,11 +200,6 @@ static int validate_round(struct RoundEntry* entry)
         }
         previous_end = end;
     }
-    if (roles != (1u << round->player_count) - 1)
-    {
-        fprintf(stderr, "Animal Talk config: round.%d needs a note for every player\n", round->number);
-        return 0;
-    }
     return 1;
 }
 
@@ -240,12 +207,16 @@ int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRounds* rounds)
 {
     FILE* file = fopen(path, "r");
 #ifndef __linux__
+    char parent[256];
     if (!file)
     {
-        char parent[256];
         int length = snprintf(parent, sizeof(parent), "../%s", path);
         if (length >= 0 && (size_t)length < sizeof(parent))
+        {
             file = fopen(parent, "r");
+            if (file)
+                path = parent;
+        }
     }
 #endif
     if (!file)
@@ -260,6 +231,8 @@ int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRounds* rounds)
         fclose(file);
         return 0;
     }
+    memset(rounds, 0, sizeof(*rounds));
+    reader->rounds = rounds;
     int error = ini_parse_file(file, read_config, reader);
     fclose(file);
     if (error)
@@ -269,12 +242,35 @@ int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRounds* rounds)
         return 0;
     }
 
+    for (int i = 0; i < rounds->pitch_count; ++i)
+    {
+        struct AnimalTalkPitch* pitch = &rounds->pitches[i];
+        if (!pitch->wav[0])
+        {
+            fprintf(stderr, "Animal Talk config: define a WAV for %s in [notes]\n", pitch->name);
+            free(reader);
+            return 0;
+        }
+        if (!resolve_wav_path(path, pitch->wav, sizeof(pitch->wav)))
+        {
+            fprintf(stderr, "Animal Talk config: WAV path too long for %s in [notes]\n", pitch->name);
+            free(reader);
+            return 0;
+        }
+    }
+
     rounds->preferred = -1;
     for (int i = 0; i < reader->count; ++i)
     {
         struct RoundEntry* entry = &reader->entries[i];
         if (!validate_round(entry))
         {
+            free(reader);
+            return 0;
+        }
+        if (!resolve_wav_path(path, entry->round.backing, sizeof(entry->round.backing)))
+        {
+            fprintf(stderr, "Animal Talk config: backing WAV path too long for round.%d\n", entry->round.number);
             free(reader);
             return 0;
         }

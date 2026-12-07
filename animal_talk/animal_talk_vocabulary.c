@@ -5,26 +5,23 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "animal_talk_fields.h"
 #include "animal_talk_vocabulary.h"
 #include "ini.h"
 
-const char* const AnimalTalk_rhythm_colour_names[ANIMAL_TALK_RHYTHM_COLOUR_COUNT] =
-{
-    "BLUE", "RED", "GOLD"
-};
 
-static const uint32_t default_rhythm_colours[ANIMAL_TALK_RHYTHM_COLOUR_COUNT] =
+struct ColourPairNames
 {
-    0x2674ff, 0xff4526, 0xffba24
+    char first[ANIMAL_TALK_COLOUR_NAME_SIZE];
+    char second[ANIMAL_TALK_COLOUR_NAME_SIZE];
 };
 
 struct VocabularyReader
 {
     struct AnimalTalkVocabulary* vocabulary;
-    char word_colours[ANIMAL_TALK_MAX_WORDS][2][24];
-    char part_words[ANIMAL_TALK_MAX_PARTS][INI_MAX_LINE];
-    int expected_words;
-    int current_part;
+    struct ColourPairNames word_colours[ANIMAL_TALK_MAX_WORDS];
+    struct ColourPairNames group_colours[2];
+    char expressions[ANIMAL_TALK_MAX_CLUES][ANIMAL_TALK_MAX_SIGNS * 24];
 };
 
 static int parse_number(const char* text, int base, int min, int max, int* value)
@@ -37,25 +34,10 @@ static int parse_number(const char* text, int base, int min, int max, int* value
     return 1;
 }
 
-static int read_field(const char** value, char* field, size_t size)
+static int read_colour_pair(const char** value, struct ColourPairNames* pair)
 {
-    const char* start = *value;
-    if (!start)
-        return 0;
-    const char* comma = strchr(start, ',');
-    const char* end = comma ? comma : start + strlen(start);
-    while (start < end && isspace((unsigned char)*start))
-        ++start;
-    while (start < end && isspace((unsigned char)end[-1]))
-        --end;
-
-    size_t length = end - start;
-    if (!length || length >= size)
-        return 0;
-    memcpy(field, start, length);
-    field[length] = '\0';
-    *value = comma ? comma + 1 : NULL;
-    return 1;
+    return read_comma_field(value, pair->first, sizeof(pair->first)) &&
+           read_comma_field(value, pair->second, sizeof(pair->second));
 }
 
 static int valid_name(const char* name)
@@ -63,15 +45,15 @@ static int valid_name(const char* name)
     return *name && name[strspn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")] == '\0';
 }
 
-static int find_colour(const struct AnimalTalkVocabulary* vocabulary, const char* name)
+static int find_colour(const struct AnimalTalkPalette* palette, const char* name)
 {
-    for (int i = 0; i < vocabulary->colour_count; ++i)
-        if (!strcmp(vocabulary->colours[i].name, name))
+    for (int i = 0; i < palette->count; ++i)
+        if (!strcmp(palette->colours[i].name, name))
             return i;
     return -1;
 }
 
-static int find_word(const struct AnimalTalkVocabulary* vocabulary, const char* name)
+int AnimalTalk_find_word(const struct AnimalTalkVocabulary* vocabulary, const char* name)
 {
     for (int i = 0; i < vocabulary->word_count; ++i)
         if (!strcmp(vocabulary->words[i].name, name))
@@ -86,32 +68,33 @@ static int read_rgb(const char* value, int* rgb)
            parse_number(value + 2, 16, 1, 0xffffff, rgb);
 }
 
-static int read_rhythm_colour(struct AnimalTalkVocabulary* vocabulary, const char* name, const char* value)
+
+static int contains_control_characters(const char* text)
 {
-    int rgb;
-    if (!read_rgb(value, &rgb))
-        return 0;
-    for (int i = 0; i < ANIMAL_TALK_RHYTHM_COLOUR_COUNT; ++i)
-        if (!strcmp(name, AnimalTalk_rhythm_colour_names[i]) && !vocabulary->rhythm_colours[i])
-        {
-            vocabulary->rhythm_colours[i] = (uint32_t)rgb;
+    for (size_t i = 0; text[i]; ++i)
+    {
+        if (iscntrl((unsigned char)text[i]))
             return 1;
-        }
+    }
     return 0;
 }
 
-static int read_colour(struct AnimalTalkVocabulary* vocabulary, const char* name, const char* value)
+static int read_colour(struct AnimalTalkPalette* palette, const char* name, const char* value)
 {
     int rgb;
-    if (vocabulary->colour_count == ANIMAL_TALK_MAX_COLOURS ||
-        !valid_name(name) || strlen(name) >= sizeof(vocabulary->colours[0].name) ||
-        find_colour(vocabulary, name) >= 0 || !read_rgb(value, &rgb))
+    if (palette->count == ANIMAL_TALK_MAX_COLOURS)
+    {
+        fprintf(stderr, "Animal Talk config: a palette can contain up to %d colours\n", ANIMAL_TALK_MAX_COLOURS);
+        return 0;
+    }
+    if (!*name || strlen(name) >= sizeof(palette->colours[0].name) || contains_control_characters(name) ||
+        find_colour(palette, name) >= 0 || !read_rgb(value, &rgb))
         return 0;
 
-    for (int i = 0; i < vocabulary->colour_count; ++i)
-        if (vocabulary->colours[i].rgb == (uint32_t)rgb)
+    for (int i = 0; i < palette->count; ++i)
+        if (palette->colours[i].rgb == (uint32_t)rgb)
             return 0;
-    struct AnimalTalkColour* colour = &vocabulary->colours[vocabulary->colour_count++];
+    struct AnimalTalkColour* colour = &palette->colours[palette->count++];
     strcpy(colour->name, name);
     colour->rgb = (uint32_t)rgb;
     return 1;
@@ -125,19 +108,16 @@ static int read_word(struct VocabularyReader* reader, const char* value)
 
     int index = vocabulary->word_count;
     struct AnimalTalkWord* word = &vocabulary->words[index];
-    if (!read_field(&value, word->name, sizeof(word->name)) || !valid_name(word->name) ||
-        find_word(vocabulary, word->name) >= 0 ||
-        !read_field(&value, word->wav, sizeof(word->wav)) ||
-        !read_field(&value, reader->word_colours[index][0], sizeof(reader->word_colours[index][0])) ||
-        !read_field(&value, reader->word_colours[index][1], sizeof(reader->word_colours[index][1])))
+    if (!read_comma_field(&value, word->name, sizeof(word->name)) || !valid_name(word->name) ||
+        AnimalTalk_find_word(vocabulary, word->name) >= 0 ||
+        !read_comma_field(&value, word->wav, sizeof(word->wav)) ||
+        !read_colour_pair(&value, &reader->word_colours[index]))
         return 0;
     if (value)
     {
-        if (!read_field(&value, word->gloss, sizeof(word->gloss)) || value)
+        if (!read_comma_field(&value, word->gloss, sizeof(word->gloss)) || value ||
+            contains_control_characters(word->gloss) || strpbrk(word->gloss, "\"\\"))
             return 0;
-        for (const unsigned char* c = (const unsigned char*)word->gloss; *c; ++c)
-            if (*c < 32 || *c == '"' || *c == '\\')
-                return 0;
     }
     else
         strcpy(word->gloss, word->name);
@@ -145,32 +125,59 @@ static int read_word(struct VocabularyReader* reader, const char* value)
     return 1;
 }
 
-static int read_part(struct VocabularyReader* reader, const char* name, const char* value)
+static int read_text_once(char* target, size_t size, const char* value)
+{
+    size_t length = strlen(value);
+    if (*target || !length || length >= size || contains_control_characters(value))
+        return 0;
+    memcpy(target, value, length + 1);
+    return 1;
+}
+
+int AnimalTalk_find_clue(const struct AnimalTalkVocabulary* vocabulary, const char* id)
+{
+    for (int i = 0; i < vocabulary->clue_count; ++i)
+        if (!strcmp(vocabulary->clues[i].id, id))
+            return i;
+    return -1;
+}
+
+static int read_named_clue(struct VocabularyReader* reader, const char* id, const char* name, const char* value)
 {
     struct AnimalTalkVocabulary* vocabulary = reader->vocabulary;
-    if (!strcmp(name, "order"))
+    size_t length = strlen(id);
+    if (strcmp(name, "words") || !*value || !length || length >= sizeof(vocabulary->clues[0].id) ||
+        strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789_-") != length)
+        return 0;
+
+    int index = AnimalTalk_find_clue(vocabulary, id);
+    if (index < 0)
     {
-        int order;
-        if (!parse_number(value, 10, 0, ANIMAL_TALK_MAX_PARTS - 1, &order) ||
-            vocabulary->parts[order].word_count || reader->part_words[order][0] ||
-            (reader->current_part >= 0 && (!vocabulary->parts[reader->current_part].word_count ||
-                                          !reader->part_words[reader->current_part][0])))
+        if (vocabulary->clue_count == ANIMAL_TALK_MAX_CLUES)
             return 0;
-        reader->current_part = order;
-        return 1;
+        index = vocabulary->clue_count++;
+        strcpy(vocabulary->clues[index].id, id);
     }
 
-    int part = reader->current_part;
-    if (part < 0)
+    char* expression = reader->expressions[index];
+    size_t used = strlen(expression);
+    int written = snprintf(expression + used, sizeof(reader->expressions[index]) - used,
+                           "%s%s", used ? " " : "", value);
+    return written >= 0 && (size_t)written < sizeof(reader->expressions[index]) - used;
+}
+
+static int read_group(struct VocabularyReader* reader, const char* name, const char* value)
+{
+    int index;
+    if (!strcmp(name, "open"))
+        index = 0;
+    else if (!strcmp(name, "close"))
+        index = 1;
+    else
         return 0;
-    if (!strcmp(name, "n_words"))
-        return !vocabulary->parts[part].word_count &&
-               parse_number(value, 10, 1, ANIMAL_TALK_MAX_WORDS, &vocabulary->parts[part].word_count);
-    if (strcmp(name, "words") || !*value || reader->part_words[part][0] ||
-        strlen(value) >= sizeof(reader->part_words[part]))
-        return 0;
-    strcpy(reader->part_words[part], value);
-    return 1;
+
+    struct ColourPairNames* pair = &reader->group_colours[index];
+    return !pair->first[0] && read_colour_pair(&value, pair) && !value;
 }
 
 static int read_config(void* user, const char* section, const char* name, const char* value)
@@ -178,21 +185,20 @@ static int read_config(void* user, const char* section, const char* name, const 
     struct VocabularyReader* reader = user;
     struct AnimalTalkVocabulary* vocabulary = reader->vocabulary;
     if (!strcmp(section, "colours"))
-        return read_colour(vocabulary, name, value);
+        return valid_name(name) && read_colour(&vocabulary->language, name, value);
     if (!strcmp(section, "rhythm_colours"))
-        return read_rhythm_colour(vocabulary, name, value);
+        return read_colour(&vocabulary->rhythm, name, value);
     if (!strcmp(section, "vocabulary"))
-    {
-        if (!strcmp(name, "word"))
-            return read_word(reader, value);
-        return !strcmp(name, "n_words") && !reader->expected_words &&
-               parse_number(value, 10, 1, ANIMAL_TALK_MAX_WORDS, &reader->expected_words);
-    }
-    if (!strcmp(section, "clue"))
-        return !strcmp(name, "n_parts") && !vocabulary->part_count &&
-               parse_number(value, 10, 1, ANIMAL_TALK_MAX_PARTS, &vocabulary->part_count);
-    if (!strcmp(section, "part"))
-        return read_part(reader, name, value);
+        return !strcmp(name, "word") && read_word(reader, value);
+    if (!strcmp(section, "intro"))
+        return !strcmp(name, "wav") && read_text_once(vocabulary->intro_wav, sizeof(vocabulary->intro_wav), value);
+    if (!strcmp(section, "clues"))
+        return !strcmp(name, "join_prompt") &&
+               read_text_once(vocabulary->join_prompt, sizeof(vocabulary->join_prompt), value);
+    if (!strncmp(section, "clue.", 5))
+        return read_named_clue(reader, section + 5, name, value);
+    if (!strcmp(section, "grammar"))
+        return read_group(reader, name, value);
     if (strcmp(section, "display"))
         return 0;
 
@@ -207,62 +213,134 @@ static int read_config(void* user, const char* section, const char* name, const 
     return 0;
 }
 
+static int resolve_pair(const struct AnimalTalkVocabulary* vocabulary, const struct ColourPairNames* names,
+                        int colours[2])
+{
+    int first = find_colour(&vocabulary->language, names->first);
+    int second = find_colour(&vocabulary->language, names->second);
+    if (first < 0 || second < 0)
+        return 0;
+    colours[0] = first < second ? first : second;
+    colours[1] = first < second ? second : first;
+    return 1;
+}
+
+static int same_pair(const int first[2], const int second[2])
+{
+    return first[0] == second[0] && first[1] == second[1];
+}
+
+static int append_sign(struct AnimalTalkClue* clue, int sign, int part_start)
+{
+    if (clue->sign_count == ANIMAL_TALK_MAX_SIGNS)
+        return 0;
+    clue->signs[clue->sign_count++] = (struct AnimalTalkClueSign){sign, part_start};
+    return 1;
+}
+
+/* A sequence contains words and groups. Leave a group's closing parenthesis for its caller. */
+static int read_clue_sequence(struct AnimalTalkVocabulary* vocabulary, struct AnimalTalkClue* clue,
+                              const char** cursor, int inside_group)
+{
+    const char* text = skip_field_space(*cursor);
+    int has_content = 0;
+    int follows_group = 0;
+    while (*text && *text != ')')
+    {
+        if (*text == '(')
+        {
+            if (!vocabulary->has_groups || !append_sign(clue, ANIMAL_TALK_OPEN_GROUP, !inside_group))
+                return 0;
+            ++text;
+            if (!read_clue_sequence(vocabulary, clue, &text, 1) || *text != ')' ||
+                !append_sign(clue, ANIMAL_TALK_CLOSE_GROUP, 0))
+                return 0;
+            ++text;
+            follows_group = 1;
+        }
+        else
+        {
+            char name[sizeof(vocabulary->words[0].name)];
+            size_t length = strcspn(text, "()" ANIMAL_TALK_FIELD_SPACE);
+            if (length >= sizeof(name))
+                return 0;
+            memcpy(name, text, length);
+            name[length] = '\0';
+            int word = AnimalTalk_find_word(vocabulary, name);
+            if (word < 0 || !append_sign(clue, word, !inside_group && follows_group))
+                return 0;
+            vocabulary->words[word].teachable = 1;
+            text += length;
+            follows_group = 0;
+        }
+        has_content = 1;
+        text = skip_field_space(text);
+    }
+
+    *cursor = text;
+    return has_content;
+}
+
+static int resolve_clues(struct VocabularyReader* reader)
+{
+    struct AnimalTalkVocabulary* vocabulary = reader->vocabulary;
+    if (reader->group_colours[0].first[0] || reader->group_colours[1].first[0])
+    {
+        if (!resolve_pair(vocabulary, &reader->group_colours[0], vocabulary->group_colours[0]) ||
+            !resolve_pair(vocabulary, &reader->group_colours[1], vocabulary->group_colours[1]) ||
+            same_pair(vocabulary->group_colours[0], vocabulary->group_colours[1]))
+            return 0;
+        for (int i = 0; i < vocabulary->word_count; ++i)
+            if (same_pair(vocabulary->words[i].colours, vocabulary->group_colours[0]) ||
+                same_pair(vocabulary->words[i].colours, vocabulary->group_colours[1]))
+                return 0;
+        vocabulary->has_groups = 1;
+    }
+
+    if (!vocabulary->clue_count || !vocabulary->join_prompt[0])
+    {
+        fprintf(stderr, "Animal Talk config: define a join prompt and at least one personal clue\n");
+        return 0;
+    }
+    for (int i = 0; i < vocabulary->clue_count; ++i)
+    {
+        const char* text = reader->expressions[i];
+        if (!read_clue_sequence(vocabulary, &vocabulary->clues[i], &text, 0) || *text)
+        {
+            fprintf(stderr, "Animal Talk invalid words or grouping in personal clue %d\n", i + 1);
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int resolve_config(struct VocabularyReader* reader)
 {
     struct AnimalTalkVocabulary* vocabulary = reader->vocabulary;
-    if (!vocabulary->word_count || vocabulary->word_count != reader->expected_words ||
-        !vocabulary->part_count || vocabulary->block_length < 0 || vocabulary->sign_ms < 0 ||
+    if (!vocabulary->word_count || vocabulary->block_length < 0 || vocabulary->sign_ms < 0 ||
         vocabulary->word_gap_ms < 0 || vocabulary->part_gap_ms < 0)
         return 0;
 
-    for (int i = 0; i < ANIMAL_TALK_RHYTHM_COLOUR_COUNT; ++i)
+    if (!vocabulary->rhythm.count)
     {
-        if (!vocabulary->rhythm_colours[i])
-            vocabulary->rhythm_colours[i] = default_rhythm_colours[i];
-        for (int j = 0; j < i; ++j)
-            if (vocabulary->rhythm_colours[i] == vocabulary->rhythm_colours[j])
-                return 0;
+        fprintf(stderr, "Animal Talk config: define the palette in [rhythm_colours]\n");
+        return 0;
     }
 
     for (int i = 0; i < vocabulary->word_count; ++i)
     {
         struct AnimalTalkWord* word = &vocabulary->words[i];
-        int first = find_colour(vocabulary, reader->word_colours[i][0]);
-        int second = find_colour(vocabulary, reader->word_colours[i][1]);
-        if (first < 0 || second < 0)
+        if (!resolve_pair(vocabulary, &reader->word_colours[i], word->colours))
             return 0;
-        word->colours[0] = first < second ? first : second;
-        word->colours[1] = first < second ? second : first;
         for (int j = 0; j < i; ++j)
-            if (vocabulary->words[j].colours[0] == word->colours[0] &&
-                vocabulary->words[j].colours[1] == word->colours[1])
+            if (same_pair(vocabulary->words[j].colours, word->colours))
                 return 0;
     }
 
-    for (int i = 0; i < ANIMAL_TALK_MAX_PARTS; ++i)
-    {
-        struct AnimalTalkCluePart* part = &vocabulary->parts[i];
-        if (i >= vocabulary->part_count)
-        {
-            if (part->word_count || reader->part_words[i][0])
-                return 0;
-            continue;
-        }
-        if (!part->word_count)
-            return 0;
-        const char* words = reader->part_words[i];
-        for (int j = 0; j < part->word_count; ++j)
-        {
-            char name[24];
-            if (!read_field(&words, name, sizeof(name)))
-                return 0;
-            part->words[j] = find_word(vocabulary, name);
-            if (part->words[j] < 0)
-                return 0;
-        }
-        if (words)
-            return 0;
-    }
+    if (!resolve_clues(reader))
+        return 0;
+    for (int i = 0; i < vocabulary->word_count; ++i)
+        vocabulary->teachable_count += vocabulary->words[i].teachable;
     return 1;
 }
 
@@ -290,33 +368,36 @@ int AnimalTalk_load_vocabulary(const char* path, struct AnimalTalkVocabulary* vo
 
     memset(vocabulary, 0, sizeof(*vocabulary));
     vocabulary->block_length = vocabulary->sign_ms = vocabulary->word_gap_ms = vocabulary->part_gap_ms = -1;
-    struct VocabularyReader reader = {.vocabulary = vocabulary, .current_part = -1};
-    int error = ini_parse_file(file, read_config, &reader);
+    struct VocabularyReader* reader = calloc(1, sizeof(*reader));
+    if (!reader)
+    {
+        fclose(file);
+        return 0;
+    }
+    reader->vocabulary = vocabulary;
+    int error = ini_parse_file(file, read_config, reader);
     fclose(file);
-    if (error || !resolve_config(&reader))
+    int valid = !error && resolve_config(reader);
+    free(reader);
+    if (!valid)
     {
         fprintf(stderr, "Animal Talk invalid vocabulary config %s (INI result %d)\n", path, error);
         return 0;
     }
 
-    const char* separator = strrchr(path, '/');
-#ifdef _WIN32
-    const char* backslash = strrchr(path, '\\');
-    if (backslash && (!separator || backslash > separator))
-        separator = backslash;
-#endif
-    size_t prefix = separator ? (size_t)(separator - path) + 1 : 0;
     for (int i = 0; i < vocabulary->word_count; ++i)
     {
-        char* wav = vocabulary->words[i].wav;
-        size_t length = strlen(wav);
-        if (prefix + length >= sizeof(vocabulary->words[i].wav))
+        if (!resolve_wav_path(path, vocabulary->words[i].wav, sizeof(vocabulary->words[i].wav)))
         {
             fprintf(stderr, "Animal Talk vocabulary WAV path too long for %s\n", vocabulary->words[i].name);
             return 0;
         }
-        memmove(wav + prefix, wav, length + 1);
-        memcpy(wav, path, prefix);
+    }
+    if (vocabulary->intro_wav[0] &&
+        !resolve_wav_path(path, vocabulary->intro_wav, sizeof(vocabulary->intro_wav)))
+    {
+        fprintf(stderr, "Animal Talk intro WAV path too long\n");
+        return 0;
     }
     return 1;
 }

@@ -44,6 +44,7 @@ srcs = Split('''
     m3_game/m3_bullets.c
     common/paint_source.c
     common/animal_talk_source.c
+    animal_talk/animal_talk_lesson.c
     animal_talk/animal_talk_progress.c
     animal_talk/animal_talk_rounds.c
     animal_talk/animal_talk_vocabulary.c
