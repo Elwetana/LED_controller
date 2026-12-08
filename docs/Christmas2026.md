@@ -1,14 +1,14 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.26 — INI-relative audio and dedicated lesson planner
+**Version:** 0.29 — M3a playback with synthetic fixtures
 
 **Date:** 2026-12-07
 
-**Status:** M1 and two-player M2 tested on the tree. The sample Show, Teach and Vocabulary flow is implemented.
+**Status:** M1 and two-player M2 tested on the tree. Show, Teach and Vocabulary are implemented. M3a playback has been verified on the Pi with synthetic audio and simulated LEDs. Production recordings and verification on the tree are pending.
 
 **Intended repository location:** `LED_controller/docs/Christmas2026.md`
 
-This document captures the design discussion for the 2026 Christmas tree activity and the starting point for development. It is not a description of implemented functionality. Items marked **Agreed** express current design decisions; **Proposed** items are starting points to test; **Open** items require further discussion or measurements. Do not silently promote proposals to requirements.
+This document captures the design discussion for the 2026 Christmas tree activity and the starting point for development. It distinguishes the design from the implementation findings recorded in section 7. Items marked **Agreed** express current design decisions; **Proposed** items are starting points to test; **Open** items require further discussion or measurements. Do not silently promote proposals to requirements.
 
 ## 1. Purpose and design rationale
 
@@ -115,19 +115,24 @@ The tree demonstrates a short melody with a whole-tree colour accompanying every
 ### 4.2 Lesson phases
 
 1. **Prepare:** freeze the participant set for the attempt, allocate pairs, select a suitable musical phrase. Let players learn/preview their own sound and colour.
-2. **Demonstrate:** play the full arrangement, with the lead and its coloured note sequence on the entire tree.
+2. **Demonstrate:** play the backing with the scored Dave Choir notes and their coloured sequence on the entire tree.
 3. **Plan / count in:** allow the group to discuss their parts. A clear musical count-in marks the reply.
-4. **Reply:** play the same aligned backing without the lead. Player inputs produce the lead notes and corresponding tree colours. All players contribute to the one shared performance.
-5. **Evaluate:** judge the sequence and timing (and durations if they become part of the player task). On failure, communicate useful feedback and allow retry. On success, make a distinct transition to the word reveal.
-6. **Reveal:** display and speak a previously unknown concept, update shared vocabulary, then return to idle.
+4. **Reply:** play the same backing. Player taps trigger Dave Choir notes and the corresponding tree colours. All players contribute to the one shared performance.
+5. **Evaluate:** judge the sequence and timing (and durations if they become part of the player task). Let the final notes release naturally and leave about 500 ms after the end of the reply before the feedback jingle. If a tail is still releasing at that point, let it finish first. On failure, play the failure jingle and allow retry.
+6. **Reward:** after the success jingle, replay the same excerpt with the backing and the original recorded singing mixed together. The game advances to Reveal when this playback ends.
+7. **Reveal:** display and speak a previously unknown concept, update shared vocabulary, then return to idle.
 
 Phases and progress are owned by the controller. The exact sequence of readiness confirmations, replay and count-in controls remains proposed. Prefer clear beginnings/endings, a forgiving introduction, and no loss of learned words on failure.
 
 ### 4.3 Musical material
 
-**Agreed direction:** A fuller, appealing backing track supplies percussion, bass, harmony and musical character; the players supply the main voice, in the spirit of playing along with a backing track. Keep the lead audible and recognizably separate from accompaniment. Use one consistent, full lead timbre rather than different instruments for different players: the mixed-instrument prototype sounded cacophonous to the owner, and the original soft jingle lacked body. A fuller synth was preferred over piano in the later comparison, but still sounded somewhat artificial. The backed sketch was promising; final sound design is not settled.
+**Agreed direction:** A fuller, appealing backing track supplies percussion, bass, harmony and musical character; the players supply the main voice, in the spirit of playing along with a backing track. Keep the lead audible and recognizably separate from accompaniment. Use one consistent, full lead timbre rather than different instruments for different players: the mixed-instrument prototype sounded cacophonous to the owner, and the original soft jingle lacked body. A fuller synth was preferred over piano in the earlier comparison, but still sounded somewhat artificial. Subsequent experiments with extracted singing samples, synthetic and sampled Hang, and a sampled choir led to the decision below.
 
-Use a mixture of short excerpts from familiar tunes and original music, with offline arrangements. Familiar tunes may be recognizable even to people who cannot identify pitches by name. Jingle Bells was discussed as a good example; other candidates include Ode to Joy and traditional Christmas melodies. Use public-domain compositions or appropriately licensed/original material, and create our own recordings/arrangements rather than copying protected modern recordings.
+**Agreed (2026-12-07):** Use David Hilowitz's Dave Choir, with the *ah* and *oh* layers combined, as the common musical voice of the tree. Use the original written melodic register as the starting point: the higher/original written octave of the slow trial song was preferred to its recorded male singer's octave, and the original written register of the faster trial song was preferred to an octave-up version. Keep pitch assignments tied to the actual notes in each lesson, not to the singer's vocal register.
+
+**Agreed:** Use natural overlapping release tails, rather than a hard cutoff at each new note or a fade that is forced to finish within the note's allotted duration. The family auditioned all three approaches over the same recorded accompaniment: the single-voice version was easier to follow, but the overlapping version was ultimately preferred for its musical quality. Preserve this distinction between musical legibility and richness when tuning the envelopes. The melody itself remains monophonic; the mixer must be polyphonic to reproduce its acoustic tails. See section 6.3.1.
+
+Use short excerpts from existing music and/or original material, with offline preparation. Familiar tunes may be recognizable even to people who cannot identify pitches by name. Jingle Bells, Ode to Joy and traditional Christmas melodies remain candidates. Jan Valta's recorded instrumental arrangements have provided a much stronger basis for the listening tests than synthesized accompaniment; use the actual backing stems where available and authorized, without resynthesizing or changing their tempo merely to fit a MIDI export. The final repertoire, excerpt boundaries, any ornament simplifications and treatment of whistled passages remain open. Use public-domain compositions, appropriately licensed material or original recordings with permission. Keep unreleased music and any samples without redistribution permission out of the public repositories; this is separate from the family's relaxed approach to clue secrecy (section 3.5).
 
 **Agreed:** Define melodies and timings offline. Choose excerpts with enough note events and pitch variety for the current player count. Teach assigns the pads and colours at the start of the lesson. A pitch change requires a colour change. The two halves of a split pad and two pads sharing a pitch also require different colours. Consecutive repetitions on the same pad can keep its colour.
 
@@ -139,7 +144,7 @@ A round needs at least half as many distinct pitches as players, rounded up, and
 
 An earlier demo used about 42 ms of darkness and a tempo of 96 BPM; these are illustrative prototype parameters only. Use frame/hardware measurements to determine a reliably perceptible gap, and ensure short notes retain a meaningful illuminated interval. The light tracks the musical note value, not the sample's acoustic decay or reverberation.
 
-**Proposed:** On reply, show what the players actually play, including wrong pairs, so actions have a perceptible consequence rather than a prerecorded correct animation. A single tap triggers a note; a starting option is for the game to supply duration automatically. This does not yet resolve how to determine duration for incorrect/early/extra inputs. Do not assume the player must hold a button for the written duration: that is an open choice. The handling of coincident player taps remains open. Test retriggering and the order of sound and light changes with the single shared lead voice.
+**Proposed:** On reply, show what the players actually play, including wrong pairs, so actions have a perceptible consequence rather than a prerecorded correct animation. A single tap triggers a note; a starting option is for the game to supply duration automatically. This does not yet resolve how to determine duration for incorrect/early/extra inputs. Do not assume the player must hold a button for the written duration: that is an open choice. The handling of coincident player taps remains open. Test retriggering, overlapping release tails, coincident inputs and the order of sound and light changes with the polyphonic mixer. The LEDs represent the current musical note or accepted player action, never the collection of voices still releasing. Do not blend colours or extend an LED hold because audio tails overlap. Existing single-voice prototype behaviour is documented in section 7; arbitration for erroneous/overlapping live inputs remains open.
 
 ### 4.5 Scoring and latency
 
@@ -176,26 +181,59 @@ Visual Studio remains the owner's IDE. The current local checkouts, current Pi m
 ### 6.2 Proposed integration
 
 - Implement a new C source compatible with the existing source manager and lifecycle. Keep phase/score/timing/LED rendering in the controller.
-- Reuse existing sound infrastructure if it supports concurrent backing and responsive note playback; otherwise choose a suitable mixing approach after read-only investigation. Do not assume the existing API or library.
+- The M3a SoundPlayer mixes backing, ordinary effects and independently releasing notes on the same thread and output timeline. Earlier games retain ordinary effect replacement.
 - Python serves the phone interface and relays input/state; browsers send controls, not audio or frame data. All shared sound comes from the Pi's sound output.
 - Define the C/Python protocol jointly across the two repositories. Prefer an explicit outcome/state mechanism for significant operations; preserve existing protocols and games where feasible. Decide whether to extend or supplement the existing ZeroMQ transport based on inspection and latency tests.
 - Keep game state and reset semantics explicit in the new source. Avoid unsafe parsing, unit ambiguities, unsynchronized shared Python state and cross-thread ownership of ZeroMQ sockets. These were concerns in the earlier architectural review, not instructions to rewrite the old system wholesale.
 
 ### 6.3 Audio assets and playback
 
-**Agreed approach:** Compose/arrange and render audio offline. On the Pi, play prerecorded backing tracks and mix in prerecorded lead note samples in response to player input. The Pi acts as a sequencer and sampler, not a real-time composer/synthesizer. Real-time synthesis may be feasible on some Pi models, but is unnecessary here. CPU/memory estimates are not a substitute for measurements on the actual installation.
+**Agreed approach:** Prepare the score, lead samples and recordings offline. On the Pi, schedule and mix the recordings and note samples. The controller uses the same excerpt in the demonstration, the reply and the success reward.
 
 **Proposed challenge package:**
 
 | Asset | Contents |
 |---|---|
 | `backing.wav` | Accompaniment without lead |
-| `reference.wav` | Identically timed accompaniment plus demonstrated lead; optional if reference is assembled from the same samples and score |
-| Note sample library | Prerecorded pitches in the common lead timbre, reusable across phrases; suitable attack and duration/release handling |
-| `score.json` (illustrative name) | Lead pitch, onset, duration, tempo/count-in and any backing alignment information; colour assignment may be selected at runtime |
+| `vocal.wav` | Isolated original singing, aligned to the backing WAV and used during the reward |
+| Note sample library | One sustained, preprocessed PCM recording per pitch in the common lead timbre, reusable at different tempos and note durations; attack/release applied at runtime |
+| Score/round configuration | Lead pitch, onset, duration, tempo/count-in, aligned backing and vocal WAVs, and common excerpt boundaries in `animal_talk/rounds.ini` |
 | Voice/cue samples | Success/transition sounds and spoken vocabulary meanings, with secret content kept private |
 
-Use a single source of truth for musical event timing and backing/reference export. A pre-rendered reference must align exactly with the corresponding score and backing; if rendered dynamically from samples instead, validate the same alignment. Avoid maintaining independent handwritten timing data that can drift. Define format, time units (prefer explicit sample indices or clearly named units), sample rates, channel layout, level/headroom, and sample envelope behavior after inspecting the audio subsystem. Preload current assets if practical; avoid disk/decode work on time-critical callbacks. At 44.1 kHz stereo 16-bit PCM, 10 seconds is about 1.76 MB, so short tracks are modest in size, subject to the actual Pi's resources.
+Use one timeline for the score and both stems. MIDI and scores can provide lead pitch, onset and duration. The actual backing recording is authoritative for alignment. Validate the tempo map and initial offset against the recordings. In one trial the score and recording used 102 BPM while the MIDI export used 100 BPM, so the MIDI timing was adjusted to fit the backing. Correct transcription or alignment errors before extracting lesson excerpts. Define format, time units, sample rates, channel layout and headroom against the actual audio subsystem. At 44.1 kHz stereo 16-bit PCM, 10 seconds is about 1.76 MB.
+
+#### 6.3.1 Polyphonic PCM sampler
+
+**M3a implementation:** SoundPlayer queues notes with configurable attack, decay, sustain, release and gain. The score determines the gate for demonstration notes. Live response gates still end on beat boundaries or at the excerpt end, whichever comes first. The same renderer mixes each release after its gate and keeps the ordinary effects replaceable. The pad tag is active only during the newest note's gate.
+
+**Agreed requirements:**
+
+- Keep the backing track independent and uninterrupted while mixing multiple independently triggered note voices. Each voice must be able to continue its own release while later voices play, including retriggers of the same pitch.
+- Apply a configurable note envelope at runtime. The score's note duration is the interval from note-on to note-off (including attack and any decay); release begins at note-off and is additional to that duration. Do not shorten the note to fit its release inside that interval, or terminate it just because another note begins. The LED timing follows the musical duration, not the audio tail.
+- Use one reusable sustained PCM sample per pitch and apply its musical envelope at runtime. Combine the two Dave Choir vowel layers offline, including their SFZ tuning and relative level corrections. Preserve the chosen register and retain stereo when the audio path supports it. Open the WAVs and prime their caches during setup. Use the existing block cache initially and check playback with representative overlaps on the Pi.
+- Keep ordinary effects on the same mixing path with their existing replacement behaviour. Only cues that request a musical envelope get independent releases. Let releases finish at a natural end, and clear the lesson's voices when it is explicitly cancelled, reset or exited.
+
+**Initial envelope target:** 34 ms attack and 700 ms release, as used in the preferred overlapping audition. These are starting instrument parameters, not universal constants or a scoring tolerance. Dave Choir's supplied SFZ also declares a 500 ms decay and continuous looping; the audition used an approximate sampler rendering rather than a validated full SFZ implementation. A generic ADSR (attack, decay, sustain level, release) facility is preferred, with independently configurable values; match the preferred audition first and validate any fuller SFZ interpretation by listening. Release should start from the current envelope gain even for very short notes. Use sample-frame timing and smooth gain transitions to avoid clicks.
+
+**Implementation details:**
+
+- Sample: shared PCM clip and format information with the existing block cache.
+- Voice: reference to a sample, playback frame position, gain, independent envelope state and scheduled note-off (if duration-controlled).
+- Mixer: one mixing path for backing, ordinary effects and up to eight concurrently mixed notes. When they are all occupied, reuse the release nearest its end, or the oldest held note if none is releasing.
+- Game code queues the note-on and note-off in audio frames with the instrument envelope. The mixer copies the cue and envelope and owns its release timing. The cached WAV must be long enough for the longest use of that pitch, including practice and release.
+- No general MIDI engine, runtime SFZ parser, runtime pitch shifting or full synthesizer is required. The source recordings are several seconds long; looping can be deferred if the longest supported note plus release fits. Verify sample lengths and define the handling of longer notes before relying on that assumption.
+
+**Open:** how to determine live note duration for early, late, extra and coincident taps, given the existing beat-end rule and variable-length scores; whether to keep that rule or change it must be decided separately from audio envelope support. Also open are exact gain/headroom, release tuning, voice limits/stealing, compatibility details for existing effects, and audio/LED latency after the upgrade. A polyphonic sound engine is not a requirement to accept chords as correct game input.
+
+**Content deployment:** Keep the Dave Choir samples and isolated pitch renders out of Git. The owner will deploy them directly to the Pi. Keep unreleased stems and any other uncleared assets private. Public test fixtures can use original or separately licensed audio.
+
+#### 6.3.2 Vocal reward
+
+Each round declares a `backing` WAV and a `vocal` WAV. Relative paths start in the directory containing `rounds.ini`. Both files use the same timeline and must cover the round's `start_ms` through `end_ms` excerpt. Multiple rounds can share the same pair of recordings. The `[instrument]` section sets `attack_ms`, `decay_ms`, `sustain_percent`, `release_ms` and `gain_percent`.
+
+The bundled configuration uses original synthetic placeholders for the note bank and vocal stem. Set `ANIMAL_TALK_ROUNDS` on the controller service to use a private rounds INI with the production stems and choir clips.
+
+The demonstration combines the backing and the scored Dave Choir notes. In the reply the backing accompanies notes triggered by the players. On success, the controller plays the two recorded stems from the same source offset and on the same output frame, after the success jingle and before the word reveal. The reward playback has no generated choir notes or scoring.
 
 ### 6.4 Timing model
 
@@ -319,6 +357,19 @@ Preview values are temporary. To keep a colour, copy its `0xRRGGBB` value to the
 
 Teach uses the palette in `[rhythm_colours]` to colour each lesson. If you have an older INI, remove the `[rhythm_roles]` section. The controller supports up to six joined players.
 
+### M3a — Musical playback upgrade
+
+The playback and reward changes in sections 6.3.1 and 6.3.2 are implemented. The scoring, pad allocation, Show, Teach and Vocabulary rules still apply. The Windows and Pi builds passed. Pi PCM captures verified overlapping releases, same-pitch retriggers, the feedback delay and natural final tail, sample-aligned vocal and backing playback, and word reveal after the reward.
+
+Acceptance/verification:
+
+- Play the same cached pitch at two or more durations and tempos. Check that the pitch stays the same and each note gets its own release.
+- Play several consecutive score notes, including short notes and same-pitch retriggers, over an uninterrupted backing. The preceding releases continue naturally; the intended musical note onsets and LED boundaries are unchanged.
+- Compare the result against the preferred offline overlapping-choir render. Check attacks, release character, loudness/headroom, clipping, note separation, and intelligibility against the backing with the owner and family.
+- Check simultaneous/erroneous input, bounded voice-pool exhaustion, ordinary effects, source exit/re-entry and reset; no stuck voices, stale sample references, unintended replacement of the backing, or regressions in older modes.
+- Verify that the final notes release, the feedback jingle follows the suspense pause, and a failed attempt can be retried. On success, check that the backing and vocal excerpts start together and finish before the word reveal.
+- Verify native and Pi builds, then measure input latency, audio/light alignment, CPU/memory and playback stability with multiple active voices on the tree. Check cache refill behaviour during overlapping notes and two-stem playback.
+
 ### M4 — Content and final playtest
 
 Prepare the selected repertoire, voice cues, final private vocabulary and cryptic clue. Test the actual hardware with a small mixed-ability group using a non-secret trial clue. Check enjoyment, learnability, how much discussion happens, session length, and whether the physical search is a satisfying conclusion. Install the private real configuration only for the final event.
@@ -329,15 +380,16 @@ Prepare the selected repertoire, voice cues, final private vocabulary and crypti
 |---|---|
 | Hardware | Pi model, OS, audio connection/backend, LED frame cadence and concurrent audio compatibility |
 | Participants | Assignment stability for 3–6 players, late joining and dropouts, requester role |
-| Repertoire | Familiar excerpts vs original pieces, keys/tempo/durations, number of phrases and how selection adapts to group size |
-| Lead sound | Fuller pleasant timbre, sample attack/release, backing arrangement, loudness/headroom |
+| Repertoire | Final excerpts from authorized recordings and/or familiar/original tunes, tempo/offset alignment, ornament and whistle treatment, phrase length and how selection adapts to group size |
+| Lead sound | Dave Choir layered ah/oh in original written register and overlapping releases agreed; refine ADSR, loudness/headroom and sample preparation after listening tests |
 | Rhythm palette | Actual distinguishable colours/shades, number, brightness, how to present identity on phones |
 | Language palette | Exact colours, block length, shared sign duration, phrase timing, repeated transmissions |
-| Response semantics | Tap vs hold, automatic note duration for right/wrong inputs, simultaneous events and LED arbitration |
+| Response semantics | Tap vs hold, current beat-end rule vs variable score-note duration for live taps, early/late/extra inputs, coincident events and LED arbitration |
+| Audio upgrade | Compare the production choir with the offline render and verify latency, cache behaviour, resource use and stability on the tree |
 | Timing / scoring | Clock source, compensation, tolerance, quantization (if any), mismatch feedback, retry rules |
 | Protocol | Browser transport and controller feedback, session identifiers, busy/ready semantics and state recovery |
 | Persistence | What survives mode changes, controller/server restart, game reset and rejoining |
-| Private content | Actual clue and vocabulary, excluded assets and local deployment mechanism |
+| Content deployment | Final clue and vocabulary, plus direct deployment of the private choir samples and recording stems on the Pi |
 | Development | Existing build/test workflow and any local divergences, precise source/API changes after inspection |
 
 ### Tree controls TODO
@@ -386,3 +438,6 @@ When revising this document, increment the version/date, record substantive chan
 | 0.24 | 2026-12-06 | Moved pitch WAV mappings into the round configuration and assigned notes and one or two pads per player when Teach starts. |
 | 0.25 | 2026-12-07 | Assigned colours per pad at the start of Teach, with pitch-change constraints, shared pitches, and separate colours for split pads. |
 | 0.26 | 2026-12-07 | Counted vocabulary entries from their word lines, resolved relative WAV paths from each INI, and moved lesson planning into its own C module. |
+| 0.27 | 2026-12-07 | Recorded the selected Dave Choir timbre/register, preferred overlapping release tails, runtime note envelopes and polyphonic PCM sampler upgrade, asset alignment/licensing constraints, and pending M3a acceptance tests. Preserved the existing implementation record. |
+| 0.28 | 2026-12-07 | Added a suspense pause before feedback and aligned backing and vocal stems for the success reward. Kept the existing cache and ordinary effect behaviour as the starting point and recorded private audio deployment. |
+| 0.29 | 2026-12-07 | Implemented overlapping note releases, delayed feedback and the two-stem reward before the word reveal. Verified the sequence on the Pi using synthetic fixtures. |

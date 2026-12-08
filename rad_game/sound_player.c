@@ -16,8 +16,12 @@ enum
 {
     CHANNELS = 2,
     LATENCY_US = 40000,
+    RENDER_BUFFER_FRAMES = (uint64_t)SOUND_PLAYER_SAMPLE_RATE * LATENCY_US / 1000000,
     CLIP_CACHE_FRAMES = 4096,
     MAX_SOURCE_FRAME_BYTES = 6,
+    MAX_NOTE_VOICES = 8,
+    MAX_QUEUED_NOTES = 128,
+    FULL_GAIN = 32768,
     EFFECT_HISTORY_FRAMES = 4 * (SOUND_PLAYER_SAMPLE_RATE / 25)
 };
 
@@ -46,6 +50,14 @@ static struct Voice
     const struct SoundPlayerCue* cues;
     int count;
 } voices[SOUND_VOICE_COUNT];
+
+static struct SoundPlayerNote
+{
+    struct SoundPlayerCue cue;
+    struct SoundPlayerEnvelope envelope;
+    uint64_t end_frame;
+} notes[MAX_QUEUED_NOTES];
+static int note_count;
 
 static unsigned int backing_shift;
 static unsigned int effect_history[EFFECT_HISTORY_FRAMES];
@@ -86,9 +98,7 @@ int SoundPlayer_init(const char* device, uint64_t now_ns)
     if (playback.buffer)
         return 1;
 
-    int target = (int)((uint64_t)SOUND_PLAYER_SAMPLE_RATE * LATENCY_US / 1000000);
-    if (!target)
-        target = 1;
+    int target = RENDER_BUFFER_FRAMES;
 #ifdef __linux__
     const char* pcm_name = device ? device : "default:CARD=sndrpihifiberry";
     int error = snd_pcm_open(&playback.handle, pcm_name, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK);
@@ -501,27 +511,86 @@ static void render_clip(const struct SoundPlayerCue* cue, uint64_t position, int
     }
 }
 
+static int note_gate_gain(const struct SoundPlayerNote* note, uint64_t age)
+{
+    const struct SoundPlayerEnvelope* envelope = &note->envelope;
+    if (age < envelope->attack_frames)
+        return (int)(age * FULL_GAIN / envelope->attack_frames);
+    age -= envelope->attack_frames;
+    int sustain = (int)envelope->sustain_percent * FULL_GAIN / 100;
+    if (age < envelope->decay_frames)
+        return FULL_GAIN - (int)(age * (FULL_GAIN - sustain) / envelope->decay_frames);
+    return sustain;
+}
+
+static int note_gain(const struct SoundPlayerNote* note, uint64_t position)
+{
+    const struct SoundPlayerCue* cue = &note->cue;
+    uint64_t age = position - cue->start_frame;
+    int gain;
+    if (position < cue->end_frame)
+        gain = note_gate_gain(note, age);
+    else
+    {
+        uint64_t gate = cue->end_frame - cue->start_frame;
+        uint64_t remaining = note->envelope.release_frames - (position - cue->end_frame);
+        gain = (int)(remaining * note_gate_gain(note, gate) / note->envelope.release_frames);
+    }
+    return gain * (int)note->envelope.gain_percent / 100;
+}
+
+static void mix_clip(const struct SoundPlayerCue* cue, uint64_t position, int gain, int mix[CHANNELS])
+{
+    if (!cue || !gain)
+        return;
+    int16_t stereo[CHANNELS] = {0};
+    render_clip(cue, position, stereo);
+    for (int channel = 0; channel < CHANNELS; ++channel)
+        mix[channel] += stereo[channel] * gain / FULL_GAIN;
+}
+
 static void render_audio(int16_t* output, int frames)
 {
+    int mix[RENDER_BUFFER_FRAMES][CHANNELS];
+    uint64_t first = playback.frames_written;
     for (int i = 0; i < frames; ++i)
     {
-        uint64_t position = playback.frames_written + i;
+        uint64_t position = first + i;
         const struct SoundPlayerCue* effect = cue_at(SOUND_EFFECT, position);
         int16_t backing[CHANNELS] = {0};
-        int16_t foreground[CHANNELS] = {0};
         render_clip(cue_at(SOUND_BACKING, position), position, backing);
-        render_clip(effect, position, foreground);
+        unsigned int shift = effect ? backing_shift : 0;
+        mix[i][0] = backing[0] >> shift;
+        mix[i][1] = backing[1] >> shift;
+
+        int gain = FULL_GAIN;
+        if (effect && effect->end_frame)
+        {
+            uint64_t remaining = cue_end(effect) - position;
+            if (remaining <= 64)
+                gain = FULL_GAIN * ((int)remaining - 1) / 64;
+        }
+        mix_clip(effect, position, gain, mix[i]);
+    }
+
+    /* Render a span per note so same-pitch retriggers can share a clip
+     * without evicting each other's cached blocks on every sample.
+     */
+    uint64_t last = first + frames;
+    for (int j = 0; j < note_count && notes[j].cue.start_frame < last; ++j)
+    {
+        const struct SoundPlayerNote* note = &notes[j];
+        uint64_t start = note->cue.start_frame > first ? note->cue.start_frame : first;
+        uint64_t end = note->end_frame < last ? note->end_frame : last;
+        for (uint64_t position = start; position < end; ++position)
+            mix_clip(&note->cue, position, note_gain(note, position), mix[position - first]);
+    }
+
+    for (int i = 0; i < frames; ++i)
+    {
         for (int channel = 0; channel < CHANNELS; ++channel)
         {
-            int lead = foreground[channel];
-            if (effect && effect->end_frame)
-            {
-                uint64_t remaining = cue_end(effect) - position;
-                if (remaining <= 64)
-                    lead = lead * ((int)remaining - 1) / 64;
-            }
-
-            int mixed = (backing[channel] >> (effect ? backing_shift : 0)) + lead;
+            int mixed = mix[i][channel];
             if (mixed > INT16_MAX)
                 mixed = INT16_MAX;
             if (mixed < INT16_MIN)
@@ -537,8 +606,25 @@ static void remember_effects(uint64_t first, int frames)
     {
         uint64_t position = first + i;
         const struct SoundPlayerCue* cue = cue_at(SOUND_EFFECT, position);
-        effect_history[position % EFFECT_HISTORY_FRAMES] = cue ? cue->tag : 0;
+        unsigned int tag = cue ? cue->tag : 0;
+        /* Only the newest note can light a pad. Its release stays dark. */
+        for (int j = note_count - 1; j >= 0; --j)
+        {
+            const struct SoundPlayerNote* note = &notes[j];
+            if (note->cue.start_frame > position)
+                continue;
+            if (position < note->cue.end_frame && position < note->end_frame && note->cue.tag)
+                tag = note->cue.tag;
+            break;
+        }
+        effect_history[position % EFFECT_HISTORY_FRAMES] = tag;
     }
+}
+
+static void discard_pending_audio(void)
+{
+    playback.pending_frames = 0;
+    playback.pending_offset = 0;
 }
 
 void SoundPlayer_schedule(enum SoundVoice voice, const struct SoundPlayerCue* cues, int count)
@@ -546,8 +632,66 @@ void SoundPlayer_schedule(enum SoundVoice voice, const struct SoundPlayerCue* cu
     voices[voice].cues = cues;
     voices[voice].count = count;
     /* The next block is rendered again from the first unsubmitted frame. */
-    playback.pending_frames = 0;
-    playback.pending_offset = 0;
+    discard_pending_audio();
+}
+
+int SoundPlayer_queue_note(struct SoundPlayerCue cue, const struct SoundPlayerEnvelope* envelope)
+{
+    uint64_t first = SoundPlayer_next_frame();
+    if (!envelope || !cue.clip || cue.start_frame < first || cue.end_frame <= cue.start_frame || cue.loop ||
+        envelope->sustain_percent > 100 || envelope->gain_percent > 100 ||
+        (note_count && cue.start_frame < notes[note_count - 1].cue.start_frame))
+        return 0;
+
+    uint64_t release_end = cue.end_frame + envelope->release_frames;
+    uint64_t clip_frames = SoundPlayer_clip_frames(cue.clip);
+    if (release_end < cue.end_frame || cue.clip_start_frame > clip_frames ||
+        release_end - cue.start_frame > clip_frames - cue.clip_start_frame)
+        return 0;
+
+    int remaining = 0;
+    for (int i = 0; i < note_count; ++i)
+        if (notes[i].end_frame > first)
+            notes[remaining++] = notes[i];
+    note_count = remaining;
+    if (note_count == MAX_QUEUED_NOTES)
+        return 0;
+
+    int active = 0, oldest = -1, releasing = -1;
+    for (int i = 0; i < note_count; ++i)
+    {
+        if (notes[i].end_frame <= cue.start_frame)
+            continue;
+        ++active;
+        if (oldest < 0)
+            oldest = i;
+        if (notes[i].cue.end_frame <= cue.start_frame &&
+            (releasing < 0 || notes[i].end_frame < notes[releasing].end_frame))
+            releasing = i;
+    }
+    /* Keep each onset. At capacity reclaim the release nearest its end,
+     * or the oldest held note when all eight are still held.
+     */
+    if (active >= MAX_NOTE_VOICES)
+        notes[releasing >= 0 ? releasing : oldest].end_frame = cue.start_frame;
+    notes[note_count++] = (struct SoundPlayerNote){cue, *envelope, release_end};
+    discard_pending_audio();
+    return 1;
+}
+
+uint64_t SoundPlayer_notes_end(void)
+{
+    uint64_t end = 0;
+    for (int i = 0; i < note_count; ++i)
+        if (notes[i].end_frame > end)
+            end = notes[i].end_frame;
+    return end;
+}
+
+void SoundPlayer_clear_notes(void)
+{
+    note_count = 0;
+    discard_pending_audio();
 }
 
 void SoundPlayer_play(enum SoundVoice voice, SoundClip* clip, int loop)
@@ -610,6 +754,7 @@ void SoundPlayer_destruct(void)
     close_playback();
     memset(voices, 0, sizeof(voices));
     memset(effect_history, 0, sizeof(effect_history));
+    note_count = 0;
     backing_shift = 0;
     while (clips)
     {

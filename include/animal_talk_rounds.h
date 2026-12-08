@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "sound_player.h"
+
 enum
 {
     ANIMAL_TALK_MAX_NOTES = 64,
@@ -28,6 +30,7 @@ struct AnimalTalkRound
 {
     int number;
     char backing[160];
+    char vocal[160];
     uint64_t start_frame;
     uint64_t end_frame;
     uint64_t tolerance_frames;
@@ -41,6 +44,7 @@ struct AnimalTalkRounds
     int count;
     int preferred;
     int pitch_count;
+    struct SoundPlayerEnvelope envelope;
     struct AnimalTalkPitch pitches[ANIMAL_TALK_MAX_PITCHES];
     struct AnimalTalkRound entries[ANIMAL_TALK_MAX_ROUNDS];
 };

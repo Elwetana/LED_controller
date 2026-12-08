@@ -24,6 +24,15 @@ struct SoundPlayerCue
     unsigned int tag; /* Caller-defined effect ID. Zero leaves the cue untagged. */
 };
 
+struct SoundPlayerEnvelope
+{
+    uint32_t attack_frames;
+    uint32_t decay_frames;
+    uint32_t release_frames;
+    unsigned int sustain_percent;
+    unsigned int gain_percent;
+};
+
 /* Clips are cached by path and remain valid until SoundPlayer_destruct. */
 SoundClip* SoundPlayer_load_clip(const char* path);
 uint64_t SoundPlayer_clip_frames(SoundClip* clip);
@@ -37,10 +46,16 @@ void SoundPlayer_play(enum SoundVoice voice, SoundClip* clip, int loop);
  * The latest cue replaces the prior cue on the same voice.
  */
 void SoundPlayer_schedule(enum SoundVoice voice, const struct SoundPlayerCue* cues, int count);
+/* Queue an overlapping effect in onset order. The cue end is note-off.
+ * The mixer copies both values and renders release after note-off.
+ */
+int SoundPlayer_queue_note(struct SoundPlayerCue cue, const struct SoundPlayerEnvelope* envelope);
+uint64_t SoundPlayer_notes_end(void);
+void SoundPlayer_clear_notes(void);
 void SoundPlayer_set_effect_backing_shift(unsigned int shift);
 int SoundPlayer_voice_playing(enum SoundVoice voice);
 uint64_t SoundPlayer_played_frames(enum SoundVoice voice);
-/* Returns the effect tag at the playback position, or zero when no tag is audible. */
+/* Returns the effect tag at the playback position. Note releases have no tag. */
 unsigned int SoundPlayer_audible_tag(void);
 uint64_t SoundPlayer_audible_frame(void);
 uint64_t SoundPlayer_next_frame(void);

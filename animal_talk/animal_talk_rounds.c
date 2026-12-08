@@ -10,7 +10,6 @@
 #include "animal_talk_fields.h"
 #include "animal_talk_rounds.h"
 #include "ini.h"
-#include "sound_player.h"
 
 struct RoundEntry
 {
@@ -25,6 +24,11 @@ struct RoundReader
     struct AnimalTalkRounds* rounds;
     int active;
     int count;
+    int attack_ms;
+    int decay_ms;
+    int release_ms;
+    int sustain_percent;
+    int gain_percent;
     struct RoundEntry entries[ANIMAL_TALK_MAX_ROUNDS];
 };
 
@@ -42,6 +46,29 @@ static int read_integer(const char* text, int min, int max, int* value)
 static uint64_t ms_to_frames(uint64_t ms)
 {
     return (ms * SOUND_PLAYER_SAMPLE_RATE + 500) / 1000;
+}
+
+static int read_instrument(struct RoundReader* reader, const char* name, const char* value)
+{
+    if (!strcmp(name, "attack_ms"))
+        return reader->attack_ms < 0 && read_integer(value, 0, 60000, &reader->attack_ms);
+    if (!strcmp(name, "decay_ms"))
+        return reader->decay_ms < 0 && read_integer(value, 0, 60000, &reader->decay_ms);
+    if (!strcmp(name, "release_ms"))
+        return reader->release_ms < 0 && read_integer(value, 0, 60000, &reader->release_ms);
+    if (!strcmp(name, "sustain_percent"))
+        return reader->sustain_percent < 0 && read_integer(value, 0, 100, &reader->sustain_percent);
+    if (!strcmp(name, "gain_percent"))
+        return reader->gain_percent < 0 && read_integer(value, 0, 100, &reader->gain_percent);
+    return 0;
+}
+
+static int read_wav_path(char* path, size_t size, const char* value)
+{
+    if (*path || !*value || strlen(value) >= size)
+        return 0;
+    strcpy(path, value);
+    return 1;
 }
 
 static int get_pitch(struct AnimalTalkRounds* rounds, const char* name)
@@ -66,10 +93,7 @@ static int read_pitch_wav(struct AnimalTalkRounds* rounds, const char* name, con
     if (index < 0)
         return 0;
     struct AnimalTalkPitch* pitch = &rounds->pitches[index];
-    if (pitch->wav[0] || !*value || strlen(value) >= sizeof(pitch->wav))
-        return 0;
-    strcpy(pitch->wav, value);
-    return 1;
+    return read_wav_path(pitch->wav, sizeof(pitch->wav), value);
 }
 
 static int read_note(struct AnimalTalkRounds* rounds, struct AnimalTalkRound* round, const char* value)
@@ -112,6 +136,8 @@ static struct RoundEntry* get_round(struct RoundReader* reader, int number)
 static int read_config(void* user, const char* section, const char* name, const char* value)
 {
     struct RoundReader* reader = user;
+    if (!strcmp(section, "instrument"))
+        return read_instrument(reader, name, value);
     if (!strcmp(section, "notes"))
         return read_pitch_wav(reader->rounds, name, value);
     if (!strcmp(section, "animal_talk"))
@@ -145,12 +171,9 @@ static int read_config(void* user, const char* section, const char* name, const 
     if (!strcmp(name, "tolerance_ms"))
         return entry->tolerance_ms < 0 && read_integer(value, 0, INT_MAX, &entry->tolerance_ms);
     if (!strcmp(name, "backing"))
-    {
-        if (round->backing[0] || !*value || strlen(value) >= sizeof(round->backing))
-            return 0;
-        strcpy(round->backing, value);
-        return 1;
-    }
+        return read_wav_path(round->backing, sizeof(round->backing), value);
+    if (!strcmp(name, "vocal"))
+        return read_wav_path(round->vocal, sizeof(round->vocal), value);
     if (!strcmp(name, "bpm"))
     {
         char* end;
@@ -169,10 +192,10 @@ static int read_config(void* user, const char* section, const char* name, const 
 static int validate_round(struct RoundEntry* entry)
 {
     struct AnimalTalkRound* round = &entry->round;
-    if (!round->backing[0] || !round->beat_frames || !round->note_count ||
+    if (!round->backing[0] || !round->vocal[0] || !round->beat_frames || !round->note_count ||
         entry->start_ms < 0 || entry->end_ms <= entry->start_ms || entry->tolerance_ms < 0)
     {
-        fprintf(stderr, "Animal Talk config: round.%d requires a backing, valid start/end, tolerance, BPM and notes\n",
+        fprintf(stderr, "Animal Talk config: round.%d requires backing and vocal WAVs, valid start/end, tolerance, BPM and notes\n",
                 round->number);
         return 0;
     }
@@ -233,6 +256,8 @@ int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRounds* rounds)
     }
     memset(rounds, 0, sizeof(*rounds));
     reader->rounds = rounds;
+    reader->attack_ms = reader->decay_ms = reader->release_ms = -1;
+    reader->sustain_percent = reader->gain_percent = -1;
     int error = ini_parse_file(file, read_config, reader);
     fclose(file);
     if (error)
@@ -241,6 +266,19 @@ int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRounds* rounds)
         free(reader);
         return 0;
     }
+
+    if (reader->attack_ms < 0 || reader->decay_ms < 0 || reader->release_ms < 0 ||
+        reader->sustain_percent < 0 || reader->gain_percent < 0)
+    {
+        fprintf(stderr, "Animal Talk config: [instrument] requires attack_ms, decay_ms, release_ms, sustain_percent and gain_percent\n");
+        free(reader);
+        return 0;
+    }
+    rounds->envelope = (struct SoundPlayerEnvelope){
+        (uint32_t)ms_to_frames(reader->attack_ms), (uint32_t)ms_to_frames(reader->decay_ms),
+        (uint32_t)ms_to_frames(reader->release_ms), (unsigned int)reader->sustain_percent,
+        (unsigned int)reader->gain_percent
+    };
 
     for (int i = 0; i < rounds->pitch_count; ++i)
     {
@@ -271,6 +309,12 @@ int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRounds* rounds)
         if (!resolve_wav_path(path, entry->round.backing, sizeof(entry->round.backing)))
         {
             fprintf(stderr, "Animal Talk config: backing WAV path too long for round.%d\n", entry->round.number);
+            free(reader);
+            return 0;
+        }
+        if (!resolve_wav_path(path, entry->round.vocal, sizeof(entry->round.vocal)))
+        {
+            fprintf(stderr, "Animal Talk config: vocal WAV path too long for round.%d\n", entry->round.number);
             free(reader);
             return 0;
         }
