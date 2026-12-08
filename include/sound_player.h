@@ -47,15 +47,15 @@ void SoundPlayer_play(enum SoundVoice voice, SoundClip* clip, int loop);
  */
 void SoundPlayer_schedule(enum SoundVoice voice, const struct SoundPlayerCue* cues, int count);
 /* Queue an overlapping effect in onset order. The cue end is note-off.
- * The mixer copies both values and renders release after note-off.
+ * The tag ends at tag_end_frame, independently of note-off and release.
  */
-int SoundPlayer_queue_note(struct SoundPlayerCue cue, const struct SoundPlayerEnvelope* envelope);
+int SoundPlayer_queue_note(struct SoundPlayerCue cue, const struct SoundPlayerEnvelope* envelope, uint64_t tag_end_frame);
 uint64_t SoundPlayer_notes_end(void);
 void SoundPlayer_clear_notes(void);
 void SoundPlayer_set_effect_backing_shift(unsigned int shift);
 int SoundPlayer_voice_playing(enum SoundVoice voice);
 uint64_t SoundPlayer_played_frames(enum SoundVoice voice);
-/* Returns the effect tag at the playback position. Note releases have no tag. */
+/* Returns the effect tag at the playback position, or zero when no tag is active. */
 unsigned int SoundPlayer_audible_tag(void);
 uint64_t SoundPlayer_audible_frame(void);
 uint64_t SoundPlayer_next_frame(void);

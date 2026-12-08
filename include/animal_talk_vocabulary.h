@@ -56,6 +56,7 @@ struct AnimalTalkVocabulary
     int sign_ms;
     int word_gap_ms;
     int part_gap_ms;
+    int note_gap_ms;
     struct AnimalTalkPalette language;
     struct AnimalTalkPalette rhythm;
     int word_count;

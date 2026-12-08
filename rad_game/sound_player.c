@@ -56,6 +56,7 @@ static struct SoundPlayerNote
     struct SoundPlayerCue cue;
     struct SoundPlayerEnvelope envelope;
     uint64_t end_frame;
+    uint64_t tag_end_frame;
 } notes[MAX_QUEUED_NOTES];
 static int note_count;
 
@@ -607,13 +608,13 @@ static void remember_effects(uint64_t first, int frames)
         uint64_t position = first + i;
         const struct SoundPlayerCue* cue = cue_at(SOUND_EFFECT, position);
         unsigned int tag = cue ? cue->tag : 0;
-        /* Only the newest note can light a pad. Its release stays dark. */
+        /* Only the newest note can light a pad, up to its visual cutoff. */
         for (int j = note_count - 1; j >= 0; --j)
         {
             const struct SoundPlayerNote* note = &notes[j];
             if (note->cue.start_frame > position)
                 continue;
-            if (position < note->cue.end_frame && position < note->end_frame && note->cue.tag)
+            if (position < note->tag_end_frame && position < note->end_frame && note->cue.tag)
                 tag = note->cue.tag;
             break;
         }
@@ -635,10 +636,11 @@ void SoundPlayer_schedule(enum SoundVoice voice, const struct SoundPlayerCue* cu
     discard_pending_audio();
 }
 
-int SoundPlayer_queue_note(struct SoundPlayerCue cue, const struct SoundPlayerEnvelope* envelope)
+int SoundPlayer_queue_note(struct SoundPlayerCue cue, const struct SoundPlayerEnvelope* envelope, uint64_t tag_end_frame)
 {
     uint64_t first = SoundPlayer_next_frame();
     if (!envelope || !cue.clip || cue.start_frame < first || cue.end_frame <= cue.start_frame || cue.loop ||
+        tag_end_frame < cue.start_frame || tag_end_frame > cue.end_frame ||
         envelope->sustain_percent > 100 || envelope->gain_percent > 100 ||
         (note_count && cue.start_frame < notes[note_count - 1].cue.start_frame))
         return 0;
@@ -674,7 +676,7 @@ int SoundPlayer_queue_note(struct SoundPlayerCue cue, const struct SoundPlayerEn
      */
     if (active >= MAX_NOTE_VOICES)
         notes[releasing >= 0 ? releasing : oldest].end_frame = cue.start_frame;
-    notes[note_count++] = (struct SoundPlayerNote){cue, *envelope, release_end};
+    notes[note_count++] = (struct SoundPlayerNote){cue, *envelope, release_end, tag_end_frame};
     discard_pending_audio();
     return 1;
 }

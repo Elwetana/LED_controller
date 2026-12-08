@@ -259,17 +259,22 @@ static void schedule_section(int cue_count, uint64_t backing_start, uint64_t bac
     SoundPlayer_schedule(SOUND_EFFECT, game.cues, cue_count);
 }
 
-static int trigger_note(int pitch, unsigned int tag, uint64_t start, uint64_t end)
-{
-    struct SoundPlayerCue note = {game.pitches[pitch], start, end, 0, 0, tag};
-    return SoundPlayer_queue_note(note, &game.rounds.envelope);
-}
-
-
-
 static uint64_t display_frames(int ms)
 {
     return ((uint64_t)ms * SOUND_PLAYER_SAMPLE_RATE + 500) / 1000;
+}
+
+static int trigger_note(int pitch, unsigned int tag, uint64_t start, uint64_t end)
+{
+    uint64_t gap = display_frames(game.vocabulary.note_gap_ms);
+    uint64_t max_gap = (end - start) / 4;
+    uint64_t tag_end = end - (gap < max_gap ? gap : max_gap);
+    struct SoundPlayerCue note = {game.pitches[pitch], start, end, 0, 0, tag};
+    if (SoundPlayer_queue_note(note, &game.rounds.envelope, tag_end))
+        return 1;
+    fprintf(stderr, "Animal Talk could not schedule %s in %s at audio frame %llu\n",
+            game.rounds.pitches[pitch].name, phase_names[game.phase], (unsigned long long)start);
+    return 0;
 }
 
 static void start_show(const struct AnimalTalkClue* clue)
@@ -588,7 +593,8 @@ static const char* play_tap(int player, int pad, char* response, size_t size)
     if (game.phase != RESPONSE)
     {
         return trigger_note(pitch, tag, start, start + game.round.beat_frames) ?
-               "{\"result\":\"ok\"}" : "{\"result\":\"ignored\"}";
+               "{\"result\":\"ok\",\"audio_scheduled\":true}" :
+               "{\"result\":\"ok\",\"audio_scheduled\":false}";
     }
 
     int64_t frame = (int64_t)SoundPlayer_audible_frame() - (int64_t)game.backing_start;
@@ -619,7 +625,7 @@ static const char* play_tap(int player, int pad, char* response, size_t size)
     }
     if (best >= 0)
         duration = game.round.notes[best].duration_frames;
-    trigger_note(pitch, tag, start, start + duration);
+    const char* audio_scheduled = trigger_note(pitch, tag, start, start + duration) ? "true" : "false";
 
     if (best >= 0)
     {
@@ -627,8 +633,8 @@ static const char* play_tap(int player, int pad, char* response, size_t size)
         game.timing_ms[best] = (int)(best_delta * 1000 / SOUND_PLAYER_SAMPLE_RATE);
         snprintf(response, size,
                  "{\"result\":\"ok\",\"round_id\":\"%llu\",\"tap\":\"matched\","
-                 "\"event\":%d,\"timing_ms\":%d}",
-                 (unsigned long long)game.round_id, best + 1, game.timing_ms[best]);
+                 "\"event\":%d,\"timing_ms\":%d,\"audio_scheduled\":%s}",
+                 (unsigned long long)game.round_id, best + 1, game.timing_ms[best], audio_scheduled);
         return response;
     }
 
@@ -641,8 +647,9 @@ static const char* play_tap(int player, int pad, char* response, size_t size)
     game.extra++;
     snprintf(response, size,
              "{\"result\":\"ok\",\"round_id\":\"%llu\",\"tap\":\"extra\",\"note\":\"%s\","
-             "\"colour\":\"#%06x\",\"offset_ms\":%d}",
-             (unsigned long long)game.round_id, game.rounds.pitches[pitch].name, rhythm_rgb(assignment.colour), offset_ms);
+             "\"colour\":\"#%06x\",\"offset_ms\":%d,\"audio_scheduled\":%s}",
+             (unsigned long long)game.round_id, game.rounds.pitches[pitch].name, rhythm_rgb(assignment.colour), offset_ms,
+             audio_scheduled);
     return response;
 }
 

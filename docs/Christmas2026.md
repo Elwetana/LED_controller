@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.33 — score-based response note lengths
+**Version:** 0.34 — note separators and tap audio diagnostics
 
 **Date:** 2026-12-08
 
@@ -48,7 +48,7 @@ The group learns words by successfully reproducing short musical phrases. Each s
 
 **Agreed:** Showing is not gated by musical success; players can revisit the clue as often as useful. A lesson rewards new information rather than access to the clue itself. No mandatory order of learning is required. The group may leave to search before all words have been learned.
 
-**Agreed:** A successful Teach lesson draws uniformly at random from the unlearned vocabulary. Words outside the clue are eligible. Once a word is revealed, it is added to the shared vocabulary and removed from future draws.
+**Agreed:** A successful Teach lesson draws uniformly at random from the unlearned words used in any personal clue. Words shared by several clues enter the pool once. Revealed words join the shared Vocabulary and leave the draw pool.
 
 **Proposed:** Allow one active tree activity at a time and return an explicit busy status for competing requests. On failure, allow another demonstration and retry. Once all words are learned, Teaching can indicate completion. Showing and Vocabulary remain available.
 
@@ -140,11 +140,11 @@ A round needs at least half as many distinct pitches as players, rounded up, and
 
 ### 4.4 Lighting and note length
 
-**Agreed:** The authored lead melody is monophonic. Each lead note has an onset and musical duration (note value). All LEDs display its assigned colour for that duration, minus a very brief dark interval separating it from the next note. This separator is inside the note's allocated time; do not stretch the beat or drift against the music. During rests, the whole chain is dark, even if the backing continues. Backing percussion must not create competing flashes. Consecutive same-colour notes must still be distinguishable by the dark separator. Prefer adjacent colour changes when choosing the sequence.
+**Agreed:** The authored lead melody is monophonic. Each lead note has an onset and musical duration. The LEDs show the assigned colour, then go dark for a short interval at the end of the gate. This separates consecutive notes on the same pad. The chain is also dark during rests.
 
-An earlier demo used about 42 ms of darkness and a tempo of 96 BPM; these are illustrative prototype parameters only. Use frame/hardware measurements to determine a reliably perceptible gap, and ensure short notes retain a meaningful illuminated interval. The light tracks the musical note value, not the sample's acoustic decay or reverberation.
+Set the separator in `[display]` as `note_gap_ms` in `vocabulary.ini`. The sample uses 40 ms. The controller caps the gap at one quarter of each note's gate, so short notes retain at least three quarters of their illumination. Set zero for continuous illumination up to note-off. Use tree measurements to tune what players can see.
 
-**Agreed:** In a response, a tap plays its assigned pitch and shows its colour. A matched tap uses the written duration of the matched event, measured from the actual playback onset. An extra or incorrect tap uses the closest score event's duration that its sample can sustain, or one beat if there is no suitable event. The newest note controls the LEDs until its note-off, even when that falls after the backing excerpt. Release tails continue in the mixer while the LEDs follow the note gates.
+**Agreed:** In a response, a tap plays its assigned pitch and shows its colour. A matched tap uses the written duration of the matched event, measured from the actual playback onset. An extra or incorrect tap uses the closest score event's duration that its sample can sustain, or one beat if there is no suitable event. The newest note controls the LEDs through its visual cutoff, even when it plays past the backing excerpt. The audio gate and its release use their own timing.
 
 ### 4.5 Scoring and latency
 
@@ -204,7 +204,9 @@ Use one timeline for the score and both stems. MIDI and scores can provide lead 
 
 #### 6.3.1 Polyphonic PCM sampler
 
-**M3a implementation:** SoundPlayer queues notes with configurable attack, decay, sustain, release and gain. The controller schedules demonstration gates from the score and selects live response durations using the scoring match. The same renderer mixes each release after its gate and keeps the ordinary effects replaceable. The pad tag is active only during the newest note's gate.
+**M3a implementation:** SoundPlayer queues notes with configurable attack, decay, sustain, release and gain. The controller schedules demonstration gates from the score and selects live response durations using the scoring match. The same renderer mixes each release after its gate and keeps the ordinary effects replaceable. The controller supplies a separate end frame for the displayed pad tag.
+
+The tap reply includes `audio_scheduled` alongside the scoring result. A rejected audio schedule is logged by the controller and appears as a warning in the browser console. The timing match still determines the score.
 
 **Agreed requirements:**
 
@@ -311,7 +313,7 @@ Teach assigns pads when the lesson starts. With fewer pitches than players, it s
 
 The provisional success rule requires a match for every expected note within the configured timing window. Extra taps are reported in the browser console. On success the tree draws one unlearned word, displays its sign, plays its Czech WAV, and displays the sign again. All joined phones can open **Vocabulary** to see the learned signs and glosses. When the tree is idle, each learned entry can display its sign silently for the configured sign duration. Learned words survive phone reconnection, source changes, and controller restarts. Progress expires 60 minutes after the last accepted game interaction. Background status checks do not extend the session. Returning to Animal Talk opens the lobby with any saved words. After every word has been learned, Show and Vocabulary remain available.
 
-The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample palette, words and personal clues. The four settings below reload when Animal Talk is re-entered.
+The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample palette, words and personal clues. The display settings below reload when Animal Talk is re-entered.
 
 | Setting in `[display]` | Sample | Meaning |
 |---|---:|---|
@@ -319,6 +321,7 @@ The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample p
 | `sign_ms` | 1000 | Duration of each sign display |
 | `word_gap_ms` | 250 | Dark pause between words in one clue part and on either side of the spoken gloss |
 | `part_gap_ms` | 750 | Dark pause between clue parts |
+| `note_gap_ms` | 40 | Dark interval within the end of a musical note, capped at one quarter of its duration |
 
 Use a UTF-8 vocabulary INI. Add a `word` line for each entry. Each line gives its identifier, a WAV path relative to the INI, two palette names, and an optional written gloss for the phones. Colour values use `0xRRGGBB`. To use private content, point the controller service's `ANIMAL_TALK_VOCABULARY` environment variable at the private INI and place its WAV files alongside it. The controller sends only learned entries to the HTTP server.
 
@@ -449,3 +452,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.31 | 2026-12-08 | Made lesson controls available to any joined player while the lesson is waiting, including starting an attempt before watching the demonstration. |
 | 0.32 | 2026-12-08 | Brightened the Vocabulary swatches on the phone using the existing language palette. |
 | 0.33 | 2026-12-08 | Used the matched score event's written duration for response taps and allowed late notes and their releases to finish past the backing excerpt. |
+| 0.34 | 2026-12-08 | Added configurable dark note separators and tap audio diagnostics. Aligned the description of Teach draws with the personal clue pool. |

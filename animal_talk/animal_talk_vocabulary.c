@@ -210,6 +210,8 @@ static int read_config(void* user, const char* section, const char* name, const 
         return vocabulary->word_gap_ms < 0 && parse_number(value, 10, 0, 60000, &vocabulary->word_gap_ms);
     if (!strcmp(name, "part_gap_ms"))
         return vocabulary->part_gap_ms < 0 && parse_number(value, 10, 0, 60000, &vocabulary->part_gap_ms);
+    if (!strcmp(name, "note_gap_ms"))
+        return vocabulary->note_gap_ms < 0 && parse_number(value, 10, 0, 60000, &vocabulary->note_gap_ms);
     return 0;
 }
 
@@ -317,6 +319,11 @@ static int resolve_clues(struct VocabularyReader* reader)
 static int resolve_config(struct VocabularyReader* reader)
 {
     struct AnimalTalkVocabulary* vocabulary = reader->vocabulary;
+    if (vocabulary->note_gap_ms < 0)
+    {
+        fprintf(stderr, "Animal Talk config: [display] requires note_gap_ms\n");
+        return 0;
+    }
     if (!vocabulary->word_count || vocabulary->block_length < 0 || vocabulary->sign_ms < 0 ||
         vocabulary->word_gap_ms < 0 || vocabulary->part_gap_ms < 0)
         return 0;
@@ -368,6 +375,7 @@ int AnimalTalk_load_vocabulary(const char* path, struct AnimalTalkVocabulary* vo
 
     memset(vocabulary, 0, sizeof(*vocabulary));
     vocabulary->block_length = vocabulary->sign_ms = vocabulary->word_gap_ms = vocabulary->part_gap_ms = -1;
+    vocabulary->note_gap_ms = -1;
     struct VocabularyReader* reader = calloc(1, sizeof(*reader));
     if (!reader)
     {
