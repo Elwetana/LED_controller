@@ -1,8 +1,8 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.29 — M3a playback with synthetic fixtures
+**Version:** 0.32 — brighter Vocabulary swatches
 
-**Date:** 2026-12-07
+**Date:** 2026-12-08
 
 **Status:** M1 and two-player M2 tested on the tree. Show, Teach and Vocabulary are implemented. M3a playback has been verified on the Pi with synthetic audio and simulated LEDs. Production recordings and verification on the tree are pending.
 
@@ -110,7 +110,7 @@ The tree demonstrates a short melody with a whole-tree colour accompanying every
 
 **Agreed:** Plan for 3–6 players.
 
-**Open:** late joining and disconnection policy, persistence of assignments between phrases, and the lead player role in the full game.
+**Open:** late joining and disconnection policy and persistence of assignments between phrases.
 
 ### 4.2 Lesson phases
 
@@ -287,9 +287,9 @@ Implement score playback, player allocation, demonstration, count-in, response a
 
 #### M2 implementation
 
-Each phone has one note and colour. Players can try their notes with the backing silent while waiting for the first demonstration, after a demonstration, and after a response. The session that starts the minigame leads the round and can start the demonstration once both players have joined. The lead player can then replay it or start a response.
+In M2, each phone had one note and colour. Players could try their notes with the backing silent while waiting for the first demonstration, after a demonstration, and after a response. The player who started the minigame controlled the demonstration and response.
 
-The demonstration and response both start with four metronome ticks and use the same excerpt of the backing. The default round uses the opening bar at 120 BPM and demonstrates C5, G5, C5, and a rest. The controller schedules the backing and cues in audio frames, ignores inputs during the demonstration and count-in, and measures accepted response taps against the estimated audible sample position.
+The demonstration and response both start with one bar of metronome ticks and use the same excerpt of the backing. The default round uses four ticks at 120 BPM and demonstrates C5, G5, C5, and a rest. The controller schedules the backing and cues in audio frames, ignores inputs during the demonstration and count-in, and measures accepted response taps against the estimated audible sample position.
 
 The default round uses a provisional 150 ms matching window around each expected onset. The browser console logs each scored tap and one report per round, with matched, missed, and extra notes. Matched taps include their signed error from the expected onset. Extra taps include the pitch and time from the start of the response backing. The round report retains the first 64 extra-tap details and counts all extras. There is no success threshold in this prototype. The two-player M2 flow has been tested on the tree.
 
@@ -297,13 +297,15 @@ The controller reads [rounds.ini](../animal_talk/rounds.ini) each time Animal Ta
 
 Rounds 1 and 2 use the first and second bars of the same WAV. The round report's `config_round` field identifies the selected definition, and the report includes its configured tolerance in milliseconds.
 
+Each round requires `beats_per_bar`, the number of count-in clicks from 1 to 16. Use 3 for 3/4. The clicks are spaced by `bpm`, measured in clicks per minute. For a 6/8 tune counted in two, use 2 and give the BPM in dotted-quarter pulses.
+
 ### M3 — Language and integrated activity
 
 Implement Showing, Teaching, shared vocabulary, word reveal, and the private configuration boundary. Test with a dummy clue. Verify no premature reveal, no duplicate learned word, no lost shared state during ordinary reconnection, no overlapping incompatible tree activities, and no answer checker or automatic clue translation. Test the real palette/sign readability and phrase grouping on the tree. Decide persistence and reset behavior before deployment.
 
 #### M3 implementation
 
-**Show** plays a clue once, silently. Any joined player with a clue can request their own when idle. **Teach** starts a music lesson led by the requester. The lead can play or repeat the demonstration, start the reply, retry after a miss, or end the lesson while waiting. The controller tries the starting round named under `[animal_talk]` and cycles through the rounds in file order for each group size. It skips any round that cannot give everyone a turn with the available colours and at most two pads per person. Teach is unavailable when no round fits.
+**Show** plays a clue once, silently. Any joined player with a clue can request their own when idle. **Teach** starts a music lesson. While the lesson is waiting, any joined player can play the demonstration, start an attempt, retry after a miss, or end the lesson. The first valid playback request starts the action and concurrent requests get a busy response. The controller tries the starting round named under `[animal_talk]` and cycles through the rounds in file order for each group size. It skips any round that cannot give everyone a turn with the available colours and at most two pads per person. Teach is unavailable when no round fits.
 
 Teach assigns pads when the lesson starts. With fewer pitches than players, it shares the most frequent pitches first and tries alternating their occurrences. It tries other ways to distribute the occurrences or other shared pitches if necessary. With more pitches than players, some players get two pads side by side. Teach shuffles the players and palette colours when applying a valid assignment. The tree shows the sounding pad's colour during the demonstration, and the phone highlights that pad. Demonstration and response retries keep the assignment. A player joining during a lesson can take part in the next one.
 
@@ -319,6 +321,8 @@ The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample p
 | `part_gap_ms` | 750 | Dark pause between clue parts |
 
 Use a UTF-8 vocabulary INI. Add a `word` line for each entry. Each line gives its identifier, a WAV path relative to the INI, two palette names, and an optional written gloss for the phones. Colour values use `0xRRGGBB`. To use private content, point the controller service's `ANIMAL_TALK_VOCABULARY` environment variable at the private INI and place its WAV files alongside it. The controller sends only learned entries to the HTTP server.
+
+Vocabulary swatches on the phone use a minimum HSL lightness of 50% and retain the configured hue and saturation. Showing a word on the tree uses the RGB values from the INI.
 
 #### Introduction and personal clues
 
@@ -379,7 +383,7 @@ Prepare the selected repertoire, voice cues, final private vocabulary and crypti
 | Topic | Question / decision needed |
 |---|---|
 | Hardware | Pi model, OS, audio connection/backend, LED frame cadence and concurrent audio compatibility |
-| Participants | Assignment stability for 3–6 players, late joining and dropouts, requester role |
+| Participants | Assignment stability for 3–6 players, late joining and dropouts |
 | Repertoire | Final excerpts from authorized recordings and/or familiar/original tunes, tempo/offset alignment, ornament and whistle treatment, phrase length and how selection adapts to group size |
 | Lead sound | Dave Choir layered ah/oh in original written register and overlapping releases agreed; refine ADSR, loudness/headroom and sample preparation after listening tests |
 | Rhythm palette | Actual distinguishable colours/shades, number, brightness, how to present identity on phones |
@@ -441,3 +445,6 @@ When revising this document, increment the version/date, record substantive chan
 | 0.27 | 2026-12-07 | Recorded the selected Dave Choir timbre/register, preferred overlapping release tails, runtime note envelopes and polyphonic PCM sampler upgrade, asset alignment/licensing constraints, and pending M3a acceptance tests. Preserved the existing implementation record. |
 | 0.28 | 2026-12-07 | Added a suspense pause before feedback and aligned backing and vocal stems for the success reward. Kept the existing cache and ordinary effect behaviour as the starting point and recorded private audio deployment. |
 | 0.29 | 2026-12-07 | Implemented overlapping note releases, delayed feedback and the two-stem reward before the word reveal. Verified the sequence on the Pi using synthetic fixtures. |
+| 0.30 | 2026-12-08 | Added the required per-round `beats_per_bar` setting for the demonstration and response count-ins. |
+| 0.31 | 2026-12-08 | Made lesson controls available to any joined player while the lesson is waiting, including starting an attempt before watching the demonstration. |
+| 0.32 | 2026-12-08 | Brightened the Vocabulary swatches on the phone using the existing language palette. |

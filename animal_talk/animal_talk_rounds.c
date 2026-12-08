@@ -174,6 +174,8 @@ static int read_config(void* user, const char* section, const char* name, const 
         return read_wav_path(round->backing, sizeof(round->backing), value);
     if (!strcmp(name, "vocal"))
         return read_wav_path(round->vocal, sizeof(round->vocal), value);
+    if (!strcmp(name, "beats_per_bar"))
+        return !round->beats_per_bar && read_integer(value, 1, ANIMAL_TALK_MAX_BEATS_PER_BAR, &round->beats_per_bar);
     if (!strcmp(name, "bpm"))
     {
         char* end;
@@ -197,6 +199,12 @@ static int validate_round(struct RoundEntry* entry)
     {
         fprintf(stderr, "Animal Talk config: round.%d requires backing and vocal WAVs, valid start/end, tolerance, BPM and notes\n",
                 round->number);
+        return 0;
+    }
+
+    if (!round->beats_per_bar)
+    {
+        fprintf(stderr, "Animal Talk config: round.%d requires beats_per_bar\n", round->number);
         return 0;
     }
 
