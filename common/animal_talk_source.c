@@ -203,7 +203,7 @@ static int next_round_for_players(int players)
 
 static int in_lesson(int player)
 {
-    return game.lesson.players[player].count > 0;
+    return game.lesson.players[player].count > 0 && !(game.phase == FEEDBACK && game.response_success);
 }
 
 /* Tags identify the sounding player's pad. Zero is reserved for untagged effects. */
@@ -525,7 +525,6 @@ static void start_feedback(int success)
         game.section_end = reward_start + (game.round.end_frame - game.round.start_frame);
         game.cues[1] = (struct SoundPlayerCue){game.vocal, reward_start, game.section_end, 0, game.round.start_frame, 0};
         schedule_section(2, reward_start, game.section_end);
-        game.lesson = (struct AnimalTalkLesson){0};
     }
     else
         schedule_section(1, 0, 0);
@@ -592,28 +591,36 @@ static const char* play_tap(int player, int pad, char* response, size_t size)
                "{\"result\":\"ok\"}" : "{\"result\":\"ignored\"}";
     }
 
-    if (start < game.section_end)
-    {
-        uint64_t beats = (start - game.backing_start) / game.round.beat_frames;
-        uint64_t end = game.backing_start + (beats + 1) * game.round.beat_frames;
-        trigger_note(pitch, tag, start, end < game.section_end ? end : game.section_end);
-    }
     int64_t frame = (int64_t)SoundPlayer_audible_frame() - (int64_t)game.backing_start;
     int64_t tolerance = (int64_t)game.round.tolerance_frames;
     int64_t best_delta = 0;
     int best = -1;
+    int64_t nearest_distance = INT64_MAX;
+    uint64_t duration = game.round.beat_frames;
+    uint64_t clip_frames = SoundPlayer_clip_frames(game.pitches[pitch]);
     for (int i = 0; i < game.round.note_count; ++i)
     {
         const struct AnimalTalkNote* note = &game.round.notes[i];
         struct AnimalTalkAssignedNote assigned = game.lesson.notes[i];
         int64_t delta = frame - (int64_t)note->offset_frames;
-        if (assigned.player == player && assigned.pad == pad && !game.matched[i] && llabs(delta) <= tolerance &&
-            (best < 0 || llabs(delta) < llabs(best_delta)))
+        int64_t distance = llabs(delta);
+        /* A wrong or repeated tap can borrow the nearest duration its sample can sustain. */
+        if (distance < nearest_distance && note->duration_frames + game.rounds.envelope.release_frames <= clip_frames)
+        {
+            nearest_distance = distance;
+            duration = note->duration_frames;
+        }
+        if (assigned.player == player && assigned.pad == pad && !game.matched[i] && distance <= tolerance &&
+            (best < 0 || distance < llabs(best_delta)))
         {
             best = i;
             best_delta = delta;
         }
     }
+    if (best >= 0)
+        duration = game.round.notes[best].duration_frames;
+    trigger_note(pitch, tag, start, start + duration);
+
     if (best >= 0)
     {
         game.matched[best] = 1;
@@ -983,7 +990,15 @@ static int AnimalTalk_update(int frame, ws2811_t* strip)
     if (game.phase == INTRO && audible >= game.section_end)
         game.phase = LOBBY;
     if (game.phase == FEEDBACK && audible >= game.feedback_end)
-        game.phase = game.response_success ? REWARD : RESULT;
+    {
+        if (game.response_success)
+        {
+            game.lesson = (struct AnimalTalkLesson){0};
+            game.phase = REWARD;
+        }
+        else
+            game.phase = RESULT;
+    }
     if (game.phase == REWARD && audible >= game.section_end)
         start_reveal();
     if (game.phase == DEMONSTRATION && audible >= game.section_end)
@@ -1011,7 +1026,7 @@ static int AnimalTalk_update(int frame, ws2811_t* strip)
         first = game.calibration_first;
         second = game.calibration_second;
     }
-    else if (waiting_for_lesson() || game.phase == RESPONSE ||
+    else if (waiting_for_lesson() || game.phase == RESPONSE || game.phase == FEEDBACK ||
              (game.phase == DEMONSTRATION && audible >= game.backing_start))
     {
         unsigned int tag = SoundPlayer_audible_tag();

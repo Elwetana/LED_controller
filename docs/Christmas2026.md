@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.32 — brighter Vocabulary swatches
+**Version:** 0.33 — score-based response note lengths
 
 **Date:** 2026-12-08
 
@@ -144,7 +144,7 @@ A round needs at least half as many distinct pitches as players, rounded up, and
 
 An earlier demo used about 42 ms of darkness and a tempo of 96 BPM; these are illustrative prototype parameters only. Use frame/hardware measurements to determine a reliably perceptible gap, and ensure short notes retain a meaningful illuminated interval. The light tracks the musical note value, not the sample's acoustic decay or reverberation.
 
-**Proposed:** On reply, show what the players actually play, including wrong pairs, so actions have a perceptible consequence rather than a prerecorded correct animation. A single tap triggers a note; a starting option is for the game to supply duration automatically. This does not yet resolve how to determine duration for incorrect/early/extra inputs. Do not assume the player must hold a button for the written duration: that is an open choice. The handling of coincident player taps remains open. Test retriggering, overlapping release tails, coincident inputs and the order of sound and light changes with the polyphonic mixer. The LEDs represent the current musical note or accepted player action, never the collection of voices still releasing. Do not blend colours or extend an LED hold because audio tails overlap. Existing single-voice prototype behaviour is documented in section 7; arbitration for erroneous/overlapping live inputs remains open.
+**Agreed:** In a response, a tap plays its assigned pitch and shows its colour. A matched tap uses the written duration of the matched event, measured from the actual playback onset. An extra or incorrect tap uses the closest score event's duration that its sample can sustain, or one beat if there is no suitable event. The newest note controls the LEDs until its note-off, even when that falls after the backing excerpt. Release tails continue in the mixer while the LEDs follow the note gates.
 
 ### 4.5 Scoring and latency
 
@@ -204,7 +204,7 @@ Use one timeline for the score and both stems. MIDI and scores can provide lead 
 
 #### 6.3.1 Polyphonic PCM sampler
 
-**M3a implementation:** SoundPlayer queues notes with configurable attack, decay, sustain, release and gain. The score determines the gate for demonstration notes. Live response gates still end on beat boundaries or at the excerpt end, whichever comes first. The same renderer mixes each release after its gate and keeps the ordinary effects replaceable. The pad tag is active only during the newest note's gate.
+**M3a implementation:** SoundPlayer queues notes with configurable attack, decay, sustain, release and gain. The controller schedules demonstration gates from the score and selects live response durations using the scoring match. The same renderer mixes each release after its gate and keeps the ordinary effects replaceable. The pad tag is active only during the newest note's gate.
 
 **Agreed requirements:**
 
@@ -223,7 +223,7 @@ Use one timeline for the score and both stems. MIDI and scores can provide lead 
 - Game code queues the note-on and note-off in audio frames with the instrument envelope. The mixer copies the cue and envelope and owns its release timing. The cached WAV must be long enough for the longest use of that pitch, including practice and release.
 - No general MIDI engine, runtime SFZ parser, runtime pitch shifting or full synthesizer is required. The source recordings are several seconds long; looping can be deferred if the longest supported note plus release fits. Verify sample lengths and define the handling of longer notes before relying on that assumption.
 
-**Open:** how to determine live note duration for early, late, extra and coincident taps, given the existing beat-end rule and variable-length scores; whether to keep that rule or change it must be decided separately from audio envelope support. Also open are exact gain/headroom, release tuning, voice limits/stealing, compatibility details for existing effects, and audio/LED latency after the upgrade. A polyphonic sound engine is not a requirement to accept chords as correct game input.
+**Open:** gain and headroom, release tuning, voice limits under heavy input, and audio/LED latency on the tree.
 
 **Content deployment:** Keep the Dave Choir samples and isolated pitch renders out of Git. The owner will deploy them directly to the Pi. Keep unreleased stems and any other uncleared assets private. Public test fixtures can use original or separately licensed audio.
 
@@ -293,7 +293,7 @@ The demonstration and response both start with one bar of metronome ticks and us
 
 The default round uses a provisional 150 ms matching window around each expected onset. The browser console logs each scored tap and one report per round, with matched, missed, and extra notes. Matched taps include their signed error from the expected onset. Extra taps include the pitch and time from the start of the response backing. The round report retains the first 64 extra-tap details and counts all extras. There is no success threshold in this prototype. The two-player M2 flow has been tested on the tree.
 
-The controller reads [rounds.ini](../animal_talk/rounds.ini) each time Animal Talk starts. Switch away and back to apply edits without rebuilding. In `[notes]`, map each pitch name to its WAV file. Relative paths for pitch and backing WAVs start in the directory containing `rounds.ini`. Each round sets the backing WAV, start and end within that WAV in milliseconds, timing tolerance in milliseconds, and BPM for the count-in and live note cutoffs. A `note = C5, 500, 250` entry plays C5 for 250 milliseconds starting 500 milliseconds into the excerpt. Each round can use its own set of notes. Keep the notes in chronological order, within the excerpt, and free of overlaps. Response taps continue to sound through the end of their current beat.
+The controller reads [rounds.ini](../animal_talk/rounds.ini) each time Animal Talk starts. Switch away and back to apply edits without rebuilding. In `[notes]`, map each pitch name to its WAV file. Relative paths for pitch and backing WAVs start in the directory containing `rounds.ini`. Each round sets the backing WAV, start and end within that WAV in milliseconds, timing tolerance in milliseconds, and BPM for the count-in and practice notes. A `note = C5, 500, 250` entry plays C5 for 250 milliseconds starting 500 milliseconds into the excerpt during a demonstration. In the response, a tap matched to that event plays C5 for the same 250 milliseconds starting when the tap is played. Each round can use its own set of notes. Keep the score events in chronological order, within the excerpt, and free of overlaps.
 
 Rounds 1 and 2 use the first and second bars of the same WAV. The round report's `config_round` field identifies the selected definition, and the report includes its configured tolerance in milliseconds.
 
@@ -388,7 +388,7 @@ Prepare the selected repertoire, voice cues, final private vocabulary and crypti
 | Lead sound | Dave Choir layered ah/oh in original written register and overlapping releases agreed; refine ADSR, loudness/headroom and sample preparation after listening tests |
 | Rhythm palette | Actual distinguishable colours/shades, number, brightness, how to present identity on phones |
 | Language palette | Exact colours, block length, shared sign duration, phrase timing, repeated transmissions |
-| Response semantics | Tap vs hold, current beat-end rule vs variable score-note duration for live taps, early/late/extra inputs, coincident events and LED arbitration |
+| Response semantics | Playtest score-based note lengths, the closest-event fallback and closely spaced taps with real music |
 | Audio upgrade | Compare the production choir with the offline render and verify latency, cache behaviour, resource use and stability on the tree |
 | Timing / scoring | Clock source, compensation, tolerance, quantization (if any), mismatch feedback, retry rules |
 | Protocol | Browser transport and controller feedback, session identifiers, busy/ready semantics and state recovery |
@@ -448,3 +448,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.30 | 2026-12-08 | Added the required per-round `beats_per_bar` setting for the demonstration and response count-ins. |
 | 0.31 | 2026-12-08 | Made lesson controls available to any joined player while the lesson is waiting, including starting an attempt before watching the demonstration. |
 | 0.32 | 2026-12-08 | Brightened the Vocabulary swatches on the phone using the existing language palette. |
+| 0.33 | 2026-12-08 | Used the matched score event's written duration for response taps and allowed late notes and their releases to finish past the backing excerpt. |
