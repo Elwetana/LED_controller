@@ -27,6 +27,7 @@ enum
     MAX_EFFECT_CUES = (int)ANIMAL_TALK_MAX_BEATS_PER_BAR > REVEAL_CUE_COUNT ?
                       ANIMAL_TALK_MAX_BEATS_PER_BAR : REVEAL_CUE_COUNT,
     FEEDBACK_DELAY_MS = 500,
+    RETRY_TOLERANCE_DIVISOR = 40, /* A 2.5% increase. */
     PLAYER_COUNT = ANIMAL_TALK_MAX_PLAYERS,
     TICK_FRAMES = SOUND_PLAYER_SAMPLE_RATE * 35 / 1000,
     MAX_EXTRA_TAP_DETAILS = 64,
@@ -573,10 +574,23 @@ static void finish_response(void)
                            game.rounds.pitches[pad->pitch].name, rhythm_rgb(pad->colour),
                            game.extra_taps[i].offset_ms);
     }
+    int success = matches == game.round.note_count;
     snprintf(game.report + length, sizeof(game.report) - length, "],\"extra_taps_omitted\":%u,\"success\":%s}}",
-             game.extra - recorded, matches == game.round.note_count ? "true" : "false");
+             game.extra - recorded, success ? "true" : "false");
 
-    start_feedback(matches == game.round.note_count);
+    if (!success)
+    {
+        /* Any two positions in the excerpt already fit in a window this wide. */
+        uint64_t excerpt_frames = game.round.end_frame - game.round.start_frame;
+        uint64_t tolerance = game.round.tolerance_frames;
+        if (tolerance < excerpt_frames)
+        {
+            uint64_t relaxed = tolerance + (tolerance + RETRY_TOLERANCE_DIVISOR / 2) / RETRY_TOLERANCE_DIVISOR;
+            game.round.tolerance_frames = relaxed < excerpt_frames ? relaxed : excerpt_frames;
+        }
+    }
+
+    start_feedback(success);
 }
 
 static const char* play_tap(int player, int pad, char* response, size_t size)

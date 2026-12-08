@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.34 — note separators and tap audio diagnostics
+**Version:** 0.35 — adaptive retry tolerance
 
 **Date:** 2026-12-08
 
@@ -313,6 +313,8 @@ Teach assigns pads when the lesson starts. With fewer pitches than players, it s
 
 The provisional success rule requires a match for every expected note within the configured timing window. Extra taps are reported in the browser console. On success the tree draws one unlearned word, displays its sign, plays its Czech WAV, and displays the sign again. All joined phones can open **Vocabulary** to see the learned signs and glosses. When the tree is idle, each learned entry can display its sign silently for the configured sign duration. Learned words survive phone reconnection, source changes, and controller restarts. Progress expires 60 minutes after the last accepted game interaction. Background status checks do not extend the session. Returning to Animal Talk opens the lobby with any saved words. After every word has been learned, Show and Vocabulary remain available.
 
+Each completed failed attempt increases the lesson's current timing tolerance by 2.5%, rounded to an audio frame. Growth stops at the excerpt length, which already covers every possible offset during a response. Replaying the demonstration keeps the widened tolerance. A new Teach lesson starts from its round's configured `tolerance_ms`. The round report logs the tolerance used to score that attempt.
+
 The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample palette, words and personal clues. The display settings below reload when Animal Talk is re-entered.
 
 | Setting in `[display]` | Sample | Meaning |
@@ -453,3 +455,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.32 | 2026-12-08 | Brightened the Vocabulary swatches on the phone using the existing language palette. |
 | 0.33 | 2026-12-08 | Used the matched score event's written duration for response taps and allowed late notes and their releases to finish past the backing excerpt. |
 | 0.34 | 2026-12-08 | Added configurable dark note separators and tap audio diagnostics. Aligned the description of Teach draws with the personal clue pool. |
+| 0.35 | 2026-12-08 | Increased the timing tolerance by 2.5% after each failed attempt and restored the configured tolerance at the start of each new lesson. |
