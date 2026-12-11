@@ -535,7 +535,7 @@ void RadGameSource_init(int n_leds, int time_speed, uint64_t current_time)
     rad_game_songs.current_song = 0;
     start_current_song();
     */
-    SoundPlayer_init(NULL, current_time);
+    SoundPlayer_init(NULL, current_time, 0);
     SoundPlayer_set_effect_backing_shift(2);
     for (int i = 0; i < RAD_EFFECT_COUNT; ++i)
         rad_effects[i] = SoundPlayer_load_clip(effect_paths[i]);

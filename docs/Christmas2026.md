@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.35 — adaptive retry tolerance
+**Version:** 0.36 — action retries and count-in playback
 
 **Date:** 2026-12-08
 
@@ -291,7 +291,7 @@ Implement score playback, player allocation, demonstration, count-in, response a
 
 In M2, each phone had one note and colour. Players could try their notes with the backing silent while waiting for the first demonstration, after a demonstration, and after a response. The player who started the minigame controlled the demonstration and response.
 
-The demonstration and response both start with one bar of metronome ticks and use the same excerpt of the backing. The default round uses four ticks at 120 BPM and demonstrates C5, G5, C5, and a rest. The controller schedules the backing and cues in audio frames, ignores inputs during the demonstration and count-in, and measures accepted response taps against the estimated audible sample position.
+The demonstration and response both start with one bar of metronome ticks and use the same excerpt of the backing. The default round uses four ticks at 120 BPM and demonstrates C5, G5, C5, and a rest. The controller schedules the backing and cues in audio frames and ignores taps during the demonstration. During the response count-in, a tap counts if it matches an event within the same timing tolerance used during the backing. Timing is measured against the estimated audible sample position.
 
 The default round uses a provisional 150 ms matching window around each expected onset. The browser console logs each scored tap and one report per round, with matched, missed, and extra notes. Matched taps include their signed error from the expected onset. Extra taps include the pitch and time from the start of the response backing. The round report retains the first 64 extra-tap details and counts all extras. There is no success threshold in this prototype. The two-player M2 flow has been tested on the tree.
 
@@ -314,6 +314,10 @@ Teach assigns pads when the lesson starts. With fewer pitches than players, it s
 The provisional success rule requires a match for every expected note within the configured timing window. Extra taps are reported in the browser console. On success the tree draws one unlearned word, displays its sign, plays its Czech WAV, and displays the sign again. All joined phones can open **Vocabulary** to see the learned signs and glosses. When the tree is idle, each learned entry can display its sign silently for the configured sign duration. Learned words survive phone reconnection, source changes, and controller restarts. Progress expires 60 minutes after the last accepted game interaction. Background status checks do not extend the session. Returning to Animal Talk opens the lobby with any saved words. After every word has been learned, Show and Vocabulary remain available.
 
 Each completed failed attempt increases the lesson's current timing tolerance by 2.5%, rounded to an audio frame. Growth stops at the excerpt length, which already covers every possible offset during a response. Replaying the demonstration keeps the widened tolerance. A new Teach lesson starts from its round's configured `tolerance_ms`. The round report logs the tolerance used to score that attempt.
+
+The controller publishes changes to a joined phone's panel over an event stream. Phones keep the last panel state during transport failures and retry submitted actions with the same action ID. The controller returns the cached result for duplicate deliveries so one action is applied once. While an action is pending, the phone disables the next menu action and keeps playable pads available.
+
+Animal Talk allows up to 160 ms of queued scheduled audio during the demonstration and the part of the count-in before input can score. The target returns to 40 ms for interactive playback. The extra queue headroom protects the metronome against delayed controller updates.
 
 The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample palette, words and personal clues. The display settings below reload when Animal Talk is re-entered.
 
@@ -456,3 +460,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.33 | 2026-12-08 | Used the matched score event's written duration for response taps and allowed late notes and their releases to finish past the backing excerpt. |
 | 0.34 | 2026-12-08 | Added configurable dark note separators and tap audio diagnostics. Aligned the description of Teach draws with the personal clue pool. |
 | 0.35 | 2026-12-08 | Increased the timing tolerance by 2.5% after each failed attempt and restored the configured tolerance at the start of each new lesson. |
+| 0.36 | 2026-12-11 | Pushed game updates to phones, retried actions safely, accepted early matching taps, and increased the queue headroom for scheduled metronome playback. |

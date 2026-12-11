@@ -36,9 +36,12 @@ struct SoundPlayerEnvelope
 /* Clips are cached by path and remain valid until SoundPlayer_destruct. */
 SoundClip* SoundPlayer_load_clip(const char* path);
 uint64_t SoundPlayer_clip_frames(SoundClip* clip);
-int SoundPlayer_init(const char* device, uint64_t now_ns);
+/* buffer_ms is the capacity for prebuffered cues. Zero keeps the normal interactive buffer. */
+int SoundPlayer_init(const char* device, uint64_t now_ns, unsigned int buffer_ms);
 void SoundPlayer_destruct(void);
 int SoundPlayer_update(uint64_t now_ns);
+/* Queue extra audio for scheduled cues up to end_frame. Pass zero to end prebuffering. */
+void SoundPlayer_buffer_through(uint64_t end_frame);
 
 /* Starts on the first frame that has yet to be submitted. */
 void SoundPlayer_play(enum SoundVoice voice, SoundClip* clip, int loop);

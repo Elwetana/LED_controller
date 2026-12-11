@@ -20,6 +20,9 @@
 #include "animal_talk_vocabulary.h"
 #include "colours.h"
 #include "sound_player.h"
+#ifdef ANIMAL_TALK_TEST
+#include "animal_talk_test.h"
+#endif
 
 enum
 {
@@ -30,8 +33,13 @@ enum
     RETRY_TOLERANCE_DIVISOR = 40, /* A 2.5% increase. */
     PLAYER_COUNT = ANIMAL_TALK_MAX_PLAYERS,
     TICK_FRAMES = SOUND_PLAYER_SAMPLE_RATE * 35 / 1000,
+    SCHEDULED_BUFFER_MS = 160,
     MAX_EXTRA_TAP_DETAILS = 64,
     TOKEN_LENGTH = 32,
+    ACTION_ID_LENGTH = 16,
+    ACTION_REQUEST_SIZE = 24 + TOKEN_LENGTH + ACTION_ID_LENGTH + 8,
+    RECENT_ACTION_COUNT = 256,
+    ACTION_REPLY_SIZE = 768,
     CALIBRATION_MS = 5000,
     PALETTE_ENTRY_SIZE = 2 * ANIMAL_TALK_COLOUR_NAME_SIZE + 40,
     REPLY_SIZE = 320 + PALETTE_ENTRY_SIZE * 2 * ANIMAL_TALK_MAX_COLOURS
@@ -59,6 +67,7 @@ static struct
 {
     void* context;
     void* reply;
+    void* updates;
     int ready;
     int owns_audio;
     struct AnimalTalkPlayer players[PLAYER_COUNT];
@@ -80,6 +89,7 @@ static struct
     const char* progress_path;
     const char* vocabulary_path;
     int progress_error;
+    uint64_t state_revision;
     uint64_t vocabulary_revision;
     SoundClip* success_sound;
     SoundClip* failure_sound;
@@ -115,6 +125,20 @@ static struct
     ws2811_led_t calibration_second;
     ws2811_led_t shown_first;
     ws2811_led_t shown_second;
+    int players_changed;
+    struct
+    {
+        enum RoundPhase phase;
+        uint64_t vocabulary_revision;
+        unsigned int demo_tag;
+        int ready;
+    } published;
+    struct
+    {
+        char request[ACTION_REQUEST_SIZE];
+        char reply[ACTION_REPLY_SIZE];
+    } recent_actions[RECENT_ACTION_COUNT];
+    unsigned int next_action;
 } game;
 
 static int learned_count(void)
@@ -213,6 +237,12 @@ static unsigned int note_tag(int player, int pad)
     return (unsigned int)(player * ANIMAL_TALK_PADS_PER_PLAYER + pad + 1);
 }
 
+static unsigned int demo_tag(void)
+{
+    return game.phase == DEMONSTRATION && SoundPlayer_audible_frame() >= game.backing_start ?
+           SoundPlayer_audible_tag() : 0;
+}
+
 static void show_state(char* response, size_t size, int player)
 {
     int players = joined_players();
@@ -222,8 +252,7 @@ static void show_state(char* response, size_t size, int player)
     if (part_of_lesson)
     {
         const struct AnimalTalkPads* pads = &game.lesson.players[player];
-        unsigned int audible_tag = game.phase == DEMONSTRATION && SoundPlayer_audible_frame() >= game.backing_start ?
-                                   SoundPlayer_audible_tag() : 0;
+        unsigned int audible_tag = demo_tag();
         int length = 0;
         for (int i = 0; i < pads->count; ++i)
         {
@@ -237,11 +266,11 @@ static void show_state(char* response, size_t size, int player)
     }
 
     snprintf(response, size,
-             "{\"result\":\"ok\",\"pads\":[%s],\"active_pad\":%d,\"phase\":\"%s\","
+             "{\"result\":\"ok\",\"revision\":\"%llu\",\"pads\":[%s],\"active_pad\":%d,\"phase\":\"%s\","
              "\"players\":%d,\"part_of_lesson\":%s,\"round_id\":\"%llu\","
              "\"learned\":%d,\"vocabulary_revision\":\"%llu\",\"vocabulary_total\":%d,"
              "\"can_teach\":%s,\"can_show\":%s,\"has_intro\":%s}",
-             pads_json, active_pad, phase_names[game.phase],
+             (unsigned long long)++game.state_revision, pads_json, active_pad, phase_names[game.phase],
              players,
              part_of_lesson ? "true" : "false",
              (unsigned long long)game.round_id, learned_count(),
@@ -251,6 +280,59 @@ static void show_state(char* response, size_t size, int player)
              game.intro_sound ? "true" : "false");
 }
 
+static void publish_player(const char* token, int player)
+{
+    char state[ACTION_REPLY_SIZE];
+    const char* message = "{\"result\":\"join_required\"}";
+    if (!game.ready)
+        message = "{\"result\":\"audio_unavailable\"}";
+    else if (player >= 0)
+    {
+        show_state(state, sizeof(state), player);
+        message = state;
+    }
+
+    if (zmq_send(game.updates, token, TOKEN_LENGTH, ZMQ_SNDMORE | ZMQ_DONTWAIT) >= 0)
+        zmq_send(game.updates, message, strlen(message), ZMQ_DONTWAIT);
+}
+
+static void publish_updates(void)
+{
+    if (!game.updates)
+        return;
+
+    /* XPUB lets the controller send a fresh snapshot as soon as a phone subscribes. */
+    for (int i = 0; i < PLAYER_COUNT; ++i)
+    {
+        char subscription[TOKEN_LENGTH + 2];
+        int size = zmq_recv(game.updates, subscription, sizeof(subscription) - 1, ZMQ_DONTWAIT);
+        if (size < 0)
+            break;
+        if (size == TOKEN_LENGTH + 1 && subscription[0] == 1)
+        {
+            subscription[size] = '\0';
+            const char* token = subscription + 1;
+            if (strspn(token, "0123456789abcdef") == TOKEN_LENGTH)
+                publish_player(token, find_player_slot(token));
+        }
+    }
+
+    unsigned int tag = demo_tag();
+    if (!game.players_changed && game.phase == game.published.phase &&
+        game.vocabulary_revision == game.published.vocabulary_revision &&
+        tag == game.published.demo_tag && game.ready == game.published.ready)
+        return;
+
+    game.players_changed = 0;
+    game.published.phase = game.phase;
+    game.published.vocabulary_revision = game.vocabulary_revision;
+    game.published.demo_tag = tag;
+    game.published.ready = game.ready;
+    for (int i = 0; i < PLAYER_COUNT; ++i)
+        if (game.players[i].token[0])
+            publish_player(game.players[i].token, i);
+}
+
 static void schedule_section(int cue_count, uint64_t backing_start, uint64_t backing_end)
 {
     game.backing_cue = (struct SoundPlayerCue){
@@ -258,6 +340,7 @@ static void schedule_section(int cue_count, uint64_t backing_start, uint64_t bac
     };
     SoundPlayer_schedule(SOUND_BACKING, &game.backing_cue, backing_end > backing_start ? 1 : 0);
     SoundPlayer_schedule(SOUND_EFFECT, game.cues, cue_count);
+    SoundPlayer_buffer_through(0);
 }
 
 static uint64_t display_frames(int ms)
@@ -481,7 +564,22 @@ static void prepare_count_in(void)
     }
     game.backing_start = count_in_start + game.round.beats_per_bar * game.round.beat_frames;
     game.section_end = game.backing_start + (game.round.end_frame - game.round.start_frame);
+#ifdef ANIMAL_TALK_TEST
+    AnimalTalkTest_trace("count_in", "\"start\":%llu,\"backing_start\":%llu,\"beat_frames\":%llu,"
+                         "\"tick_frames\":%llu,\"ticks\":%d,\"round\":%d",
+                         (unsigned long long)count_in_start, (unsigned long long)game.backing_start,
+                         (unsigned long long)game.round.beat_frames, (unsigned long long)tick_frames,
+                         game.round.beats_per_bar, game.round.number);
+#endif
 }
+
+#ifdef ANIMAL_TALK_TEST
+static struct
+{
+    const char* phase;
+    uint64_t frame;
+} test_first_tap;
+#endif
 
 static int start_demo(void)
 {
@@ -498,6 +596,7 @@ static int start_demo(void)
         }
     }
     schedule_section(game.round.beats_per_bar, game.backing_start, game.section_end);
+    SoundPlayer_buffer_through(game.section_end);
     game.phase = DEMONSTRATION;
     return 1;
 }
@@ -506,9 +605,17 @@ static void start_response(void)
 {
     prepare_count_in();
     game.round_id = animal_talk_source.current_time;
+#ifdef ANIMAL_TALK_TEST
+    test_first_tap.phase = NULL;
+    test_first_tap.frame = 0;
+#endif
     memset(game.matched, 0, sizeof(game.matched));
     game.extra = 0;
     schedule_section(game.round.beats_per_bar, game.backing_start, game.section_end);
+    // Drop back to the interactive buffer before the first eligible tap.
+    uint64_t first_note = game.backing_start + game.round.notes[0].offset_frames;
+    uint64_t first_eligible = first_note > game.round.tolerance_frames ? first_note - game.round.tolerance_frames : 0;
+    SoundPlayer_buffer_through(first_eligible < game.backing_start ? first_eligible : game.backing_start);
     game.phase = COUNT_IN;
 }
 
@@ -593,19 +700,26 @@ static void finish_response(void)
     start_feedback(success);
 }
 
+static int waiting_for_lesson(void)
+{
+    return game.phase == LESSON || game.phase == READY || game.phase == RESULT;
+}
+
 static const char* play_tap(int player, int pad, char* response, size_t size)
 {
+    int count_in = game.phase == COUNT_IN;
+    int scoring = count_in || game.phase == RESPONSE;
     if (!in_lesson(player) || pad >= game.lesson.players[player].count ||
-        (game.phase != LESSON && game.phase != READY && game.phase != RESPONSE && game.phase != RESULT))
+        (!scoring && !waiting_for_lesson()))
         return "{\"result\":\"ignored\"}";
 
     struct AnimalTalkPad assignment = game.lesson.players[player].entries[pad];
     int pitch = assignment.pitch;
     unsigned int tag = note_tag(player, pad);
-    record_activity(0);
     uint64_t start = SoundPlayer_next_frame();
-    if (game.phase != RESPONSE)
+    if (!scoring)
     {
+        record_activity(0);
         return trigger_note(pitch, tag, start, start + game.round.beat_frames) ?
                "{\"result\":\"ok\",\"audio_scheduled\":true}" :
                "{\"result\":\"ok\",\"audio_scheduled\":false}";
@@ -613,6 +727,9 @@ static const char* play_tap(int player, int pad, char* response, size_t size)
 
     int64_t frame = (int64_t)SoundPlayer_audible_frame() - (int64_t)game.backing_start;
     int64_t tolerance = (int64_t)game.round.tolerance_frames;
+    if (count_in && frame < (int64_t)game.round.notes[0].offset_frames - tolerance)
+        return "{\"result\":\"ignored\"}";
+
     int64_t best_delta = 0;
     int best = -1;
     int64_t nearest_distance = INT64_MAX;
@@ -637,6 +754,11 @@ static const char* play_tap(int player, int pad, char* response, size_t size)
             best_delta = delta;
         }
     }
+    // Count-in taps score only if they match a note.
+    if (count_in && best < 0)
+        return "{\"result\":\"ignored\"}";
+
+    record_activity(0);
     if (best >= 0)
         duration = game.round.notes[best].duration_frames;
     const char* audio_scheduled = trigger_note(pitch, tag, start, start + duration) ? "true" : "false";
@@ -667,11 +789,6 @@ static const char* play_tap(int player, int pad, char* response, size_t size)
     return response;
 }
 
-
-static int waiting_for_lesson(void)
-{
-    return game.phase == LESSON || game.phase == READY || game.phase == RESULT;
-}
 
 static void end_lesson(void)
 {
@@ -831,10 +948,45 @@ static const char* join_info(char* response, size_t size)
     return response;
 }
 
+#ifdef ANIMAL_TALK_TEST
+static const char* test_snapshot(void)
+{
+    static char snapshot[512 + ANIMAL_TALK_MAX_PLAYERS * 36 + ANIMAL_TALK_MAX_NOTES * 96];
+    int used = snprintf(snapshot, sizeof(snapshot),
+                        "{\"result\":\"ok\",\"phase\":\"%s\",\"round\":%d,\"attempt\":\"%llu\","
+                        "\"audible\":%llu,\"submitted\":%llu,\"backing_start\":%llu,\"section_end\":%llu,"
+                        "\"tolerance\":%llu,\"pending_notes\":%d,"
+                        "\"first_tap_phase\":\"%s\",\"first_tap_frame\":%llu,\"sessions\":[",
+                        phase_names[game.phase], game.round.number, (unsigned long long)game.round_id,
+                        (unsigned long long)SoundPlayer_audible_frame(), (unsigned long long)SoundPlayer_next_frame(),
+                        (unsigned long long)game.backing_start, (unsigned long long)game.section_end,
+                        (unsigned long long)game.round.tolerance_frames, AnimalTalkTest_pending_notes(),
+                        test_first_tap.phase ? test_first_tap.phase : "", (unsigned long long)test_first_tap.frame);
+    for (int i = 0; i < PLAYER_COUNT; ++i)
+        used += snprintf(snapshot + used, sizeof(snapshot) - used, "%s\"%s\"", i ? "," : "", game.players[i].token);
+    used += snprintf(snapshot + used, sizeof(snapshot) - used, "],\"events\":[");
+    for (int i = 0; i < game.round.note_count; ++i)
+    {
+        const struct AnimalTalkNote* note = &game.round.notes[i];
+        const struct AnimalTalkAssignedNote* assignment = &game.lesson.notes[i];
+        used += snprintf(snapshot + used, sizeof(snapshot) - used,
+                         "%s{\"offset\":%llu,\"duration\":%llu,\"player\":%d,\"pad\":%d,\"matched\":%d}",
+                         i ? "," : "", (unsigned long long)note->offset_frames,
+                         (unsigned long long)note->duration_frames, assignment->player, assignment->pad, game.matched[i]);
+    }
+    snprintf(snapshot + used, sizeof(snapshot) - used, "]}");
+    return snapshot;
+}
+#endif
+
 static const char* handle_request(char* request, char* response, size_t size)
 {
     if (!game.ready)
         return "{\"result\":\"audio_unavailable\"}";
+#ifdef ANIMAL_TALK_TEST
+    if (!strcmp(request, "test_snapshot"))
+        return test_snapshot();
+#endif
     if (!strcmp(request, "join_info"))
         return join_info(response, size);
     if (!strcmp(request, "report"))
@@ -896,12 +1048,14 @@ static const char* handle_request(char* request, char* response, size_t size)
                 return "{\"result\":\"full\"}";
             strcpy(game.players[player].token, token);
             game.players[player].clue_index = clue;
+            game.players_changed = 1;
         }
         else if (personal_join && game.players[player].clue_index != clue)
         {
             if (game.phase != LOBBY)
                 return "{\"result\":\"busy\"}";
             game.players[player].clue_index = clue;
+            game.players_changed = 1;
         }
     }
     else if (player < 0)
@@ -911,6 +1065,9 @@ static const char* handle_request(char* request, char* response, size_t size)
         if (in_lesson(player))
             end_lesson();
         game.players[player].token[0] = '\0';
+        game.players_changed = 1;
+        if (game.updates)
+            publish_player(token, -1);
         record_activity(0);
         return "{\"result\":\"ok\"}";
     }
@@ -976,6 +1133,27 @@ static const char* handle_request(char* request, char* response, size_t size)
     return response;
 }
 
+static const char* handle_action(char* request, char* action_id, char* buffer, size_t size)
+{
+    if (!action_id)
+        return handle_request(request, buffer, size);
+
+    for (int i = 0; i < RECENT_ACTION_COUNT; ++i)
+        if (!strcmp(game.recent_actions[i].request, request))
+            return game.recent_actions[i].reply;
+
+    // The request parser splits the command and its session token in place.
+    unsigned int slot = game.next_action++ % RECENT_ACTION_COUNT;
+    strcpy(game.recent_actions[slot].request, request);
+    *action_id = '\0';
+    const char* response = handle_request(request, buffer, size);
+    if (strlen(response) < ACTION_REPLY_SIZE)
+        strcpy(game.recent_actions[slot].reply, response);
+    else
+        game.recent_actions[slot].request[0] = '\0';
+    return response;
+}
+
 static void poll_requests(void)
 {
     if (!game.reply)
@@ -983,7 +1161,7 @@ static void poll_requests(void)
     /* Bound work on the LED thread even if clients keep sending. */
     for (int i = 0; i < 8; ++i)
     {
-        char request[64];
+        char request[ACTION_REQUEST_SIZE];
         int size = zmq_recv(game.reply, request, sizeof(request) - 1, ZMQ_DONTWAIT);
         if (size < 0)
             return;
@@ -992,7 +1170,32 @@ static void poll_requests(void)
         if ((size_t)size < sizeof(request) && !memchr(request, '\0', size))
         {
             request[size] = '\0';
-            response = handle_request(request, buffer, sizeof(buffer));
+            char* token = strchr(request, ' ');
+            char* action_id = token ? strchr(token + 1, ' ') : NULL;
+            if (action_id && (action_id - token != TOKEN_LENGTH + 1 ||
+                              strlen(action_id + 1) != ACTION_ID_LENGTH ||
+                              strspn(action_id + 1, "0123456789abcdef") != ACTION_ID_LENGTH))
+                action_id = NULL;
+#ifdef ANIMAL_TALK_TEST
+            size_t action = strcspn(request, " ");
+            if (!test_first_tap.phase && (game.phase == COUNT_IN || game.phase == RESPONSE) &&
+                ((action == 3 && !strncmp(request, "tap", action)) ||
+                 (action == 5 && (!strncmp(request, "tap/1", action) || !strncmp(request, "tap/2", action)))))
+            {
+                test_first_tap.phase = phase_names[game.phase];
+                test_first_tap.frame = SoundPlayer_audible_frame();
+            }
+            if (action_id)
+                *action_id = '\0';
+            if (strcmp(request, "test_snapshot") &&
+                strspn(request, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_:/0123456789-") >= action)
+                AnimalTalkTest_trace("command", "\"action\":\"%.*s\",\"slot\":%d,\"phase\":\"%s\",\"audible\":%llu",
+                                     (int)action, request, request[action] ? find_player_slot(request + action + 1) : -1,
+                                     phase_names[game.phase], (unsigned long long)SoundPlayer_audible_frame());
+            if (action_id)
+                *action_id = ' ';
+#endif
+            response = handle_action(request, action_id, buffer, sizeof(buffer));
         }
         zmq_send(game.reply, response, strlen(response), 0);
     }
@@ -1032,7 +1235,23 @@ static int AnimalTalk_update(int frame, ws2811_t* strip)
     if (game.phase == CALIBRATION && animal_talk_source.current_time >= game.calibration_end)
         game.phase = LOBBY;
     int sign = displayed_sign(audible);
+    enum RoundPhase phase_before_requests = game.phase;
     poll_requests();
+    if (game.ready && phase_before_requests != game.phase &&
+        (game.phase == DEMONSTRATION || game.phase == COUNT_IN))
+        game.ready = SoundPlayer_update(animal_talk_source.current_time);
+    publish_updates();
+#ifdef ANIMAL_TALK_TEST
+    static int previous_phase = -1;
+    AnimalTalkTest_trace("clock", "\"audible\":%llu,\"submitted\":%llu",
+                         (unsigned long long)audible, (unsigned long long)SoundPlayer_next_frame());
+    if (previous_phase != (int)game.phase)
+    {
+        AnimalTalkTest_trace("phase", "\"phase\":\"%s\",\"audible\":%llu",
+                             phase_names[game.phase], (unsigned long long)audible);
+        previous_phase = game.phase;
+    }
+#endif
 
     ws2811_led_t first = 0, second = 0;
     if (sign >= 0)
@@ -1047,7 +1266,7 @@ static int AnimalTalk_update(int frame, ws2811_t* strip)
         first = game.calibration_first;
         second = game.calibration_second;
     }
-    else if (waiting_for_lesson() || game.phase == RESPONSE || game.phase == FEEDBACK ||
+    else if (waiting_for_lesson() || game.phase == COUNT_IN || game.phase == RESPONSE || game.phase == FEEDBACK ||
              (game.phase == DEMONSTRATION && audible >= game.backing_start))
     {
         unsigned int tag = SoundPlayer_audible_tag();
@@ -1060,6 +1279,10 @@ static int AnimalTalk_update(int frame, ws2811_t* strip)
     }
     if (first == game.shown_first && second == game.shown_second)
         return 0;
+#ifdef ANIMAL_TALK_TEST
+    AnimalTalkTest_trace("led", "\"first\":%u,\"second\":%u,\"audible\":%llu",
+                         (unsigned int)first, (unsigned int)second, (unsigned long long)audible);
+#endif
     game.shown_first = first;
     game.shown_second = second;
     int block = game.vocabulary.block_length;
@@ -1072,6 +1295,8 @@ static void AnimalTalk_destruct(void)
 {
     if (game.reply)
         zmq_close(game.reply);
+    if (game.updates)
+        zmq_close(game.updates);
     if (game.context)
         zmq_ctx_term(game.context);
     if (game.owns_audio)
@@ -1162,13 +1387,26 @@ static void AnimalTalk_init(int n_leds, int time_speed, uint64_t now)
     BasicSource_init(&animal_talk_source, n_leds, time_speed, NULL, now);
     game.shown_first = (ws2811_led_t)-1;
     game.random = now ? now : 1;
+    game.state_revision = now;
     game.context = zmq_ctx_new();
     if (game.context)
+    {
         game.reply = zmq_socket(game.context, ZMQ_REP);
+        game.updates = zmq_socket(game.context, ZMQ_XPUB);
+    }
     const int linger = 0;
-    if (!game.reply ||
+    const int subscriptions = 1;
+    const char* endpoint = "tcp://127.0.0.1:5557";
+    const char* updates = "tcp://127.0.0.1:5558";
+#ifdef ANIMAL_TALK_TEST
+    endpoint = getenv("ANIMAL_TALK_TEST_ENDPOINT");
+    updates = getenv("ANIMAL_TALK_TEST_UPDATES");
+#endif
+    if (!game.reply || !game.updates || !endpoint || !updates ||
         zmq_setsockopt(game.reply, ZMQ_LINGER, &linger, sizeof(linger)) ||
-        zmq_bind(game.reply, "tcp://127.0.0.1:5557"))
+        zmq_setsockopt(game.updates, ZMQ_LINGER, &linger, sizeof(linger)) ||
+        zmq_setsockopt(game.updates, ZMQ_XPUB_VERBOSE, &subscriptions, sizeof(subscriptions)) ||
+        zmq_bind(game.reply, endpoint) || zmq_bind(game.updates, updates))
     {
         fprintf(stderr, "Animal Talk cannot open controller endpoint: %s\n", zmq_strerror(zmq_errno()));
         AnimalTalk_destruct();
@@ -1194,7 +1432,7 @@ static void AnimalTalk_init(int n_leds, int time_speed, uint64_t now)
         game.progress = AnimalTalk_read_progress(game.progress_path, game.vocabulary_path,
                                                  &game.vocabulary, time(NULL));
         game.vocabulary_revision = now;
-        game.ready = SoundPlayer_init(device && *device ? device : NULL, now);
+        game.ready = SoundPlayer_init(device && *device ? device : NULL, now, SCHEDULED_BUFFER_MS);
         if (game.ready && game.intro_sound && !game.progress.intro_played)
             start_intro();
     }

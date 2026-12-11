@@ -6,23 +6,29 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef __linux__
+#if defined(__linux__) && !(defined(ANIMAL_TALK_TEST) && defined(ANIMAL_TALK_TEST_SIMULATED))
+#define SOUND_PLAYER_ALSA
 #include <alsa/asoundlib.h>
 #endif
 
 #include "sound_player.h"
 
+#ifdef ANIMAL_TALK_TEST
+#include "animal_talk_test.h"
+#endif
+
 enum
 {
     CHANNELS = 2,
-    LATENCY_US = 40000,
-    RENDER_BUFFER_FRAMES = (uint64_t)SOUND_PLAYER_SAMPLE_RATE * LATENCY_US / 1000000,
+    INTERACTIVE_BUFFER_MS = 40,
+    MAX_BUFFER_MS = 160,
+    RENDER_BUFFER_FRAMES = SOUND_PLAYER_SAMPLE_RATE * INTERACTIVE_BUFFER_MS / 1000,
     CLIP_CACHE_FRAMES = 4096,
     MAX_SOURCE_FRAME_BYTES = 6,
     MAX_NOTE_VOICES = 8,
     MAX_QUEUED_NOTES = 128,
     FULL_GAIN = 32768,
-    EFFECT_HISTORY_FRAMES = 4 * (SOUND_PLAYER_SAMPLE_RATE / 25)
+    EFFECT_HISTORY_FRAMES = SOUND_PLAYER_SAMPLE_RATE * MAX_BUFFER_MS / 1000
 };
 
 struct SoundClip
@@ -65,17 +71,18 @@ static unsigned int effect_history[EFFECT_HISTORY_FRAMES];
 
 static struct
 {
-#ifdef __linux__
+#ifdef SOUND_PLAYER_ALSA
     snd_pcm_t* handle;
     snd_pcm_uframes_t capacity;
 #endif
     int16_t* buffer;
-    int target_frames;
+    int max_buffer_frames;
     int pending_frames;
     int pending_offset;
     int queued_frames;
     uint64_t frames_written;
     uint64_t started_at_ns;
+    uint64_t buffer_through;
 } playback;
 
 static void render_audio(int16_t* output, int frames);
@@ -83,7 +90,7 @@ static void remember_effects(uint64_t first, int frames);
 
 static void close_playback(void)
 {
-#ifdef __linux__
+#ifdef SOUND_PLAYER_ALSA
     if (playback.handle)
     {
         snd_pcm_drop(playback.handle);
@@ -94,13 +101,17 @@ static void close_playback(void)
     memset(&playback, 0, sizeof(playback));
 }
 
-int SoundPlayer_init(const char* device, uint64_t now_ns)
+int SoundPlayer_init(const char* device, uint64_t now_ns, unsigned int buffer_ms)
 {
     if (playback.buffer)
         return 1;
 
-    int target = RENDER_BUFFER_FRAMES;
-#ifdef __linux__
+    if (buffer_ms < INTERACTIVE_BUFFER_MS)
+        buffer_ms = INTERACTIVE_BUFFER_MS;
+    if (buffer_ms > MAX_BUFFER_MS)
+        buffer_ms = MAX_BUFFER_MS;
+    int capacity = SOUND_PLAYER_SAMPLE_RATE * buffer_ms / 1000;
+#ifdef SOUND_PLAYER_ALSA
     const char* pcm_name = device ? device : "default:CARD=sndrpihifiberry";
     int error = snd_pcm_open(&playback.handle, pcm_name, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK);
     if (error < 0)
@@ -114,7 +125,7 @@ int SoundPlayer_init(const char* device, uint64_t now_ns)
     snd_pcm_uframes_t period_frames;
     error = snd_pcm_set_params(playback.handle, SND_PCM_FORMAT_S16_LE,
                                SND_PCM_ACCESS_RW_INTERLEAVED, CHANNELS,
-                               SOUND_PLAYER_SAMPLE_RATE, 0, LATENCY_US);
+                               SOUND_PLAYER_SAMPLE_RATE, 0, buffer_ms * 1000);
     if (error >= 0)
         error = snd_pcm_get_params(playback.handle, &buffer_frames, &period_frames);
     if (error >= 0)
@@ -134,31 +145,49 @@ int SoundPlayer_init(const char* device, uint64_t now_ns)
         return 0;
     }
     playback.capacity = buffer_frames;
-    if ((snd_pcm_uframes_t)target > buffer_frames)
-        target = buffer_frames;
+    if ((snd_pcm_uframes_t)capacity > buffer_frames)
+        capacity = buffer_frames;
 #ifdef DEBUG_SOUND
-    fprintf(stderr, "SoundPlayer %s: buffer=%lu period=%lu target=%d frames\n",
-            pcm_name, (unsigned long)buffer_frames, (unsigned long)period_frames, target);
+    fprintf(stderr, "SoundPlayer %s: buffer=%lu period=%lu capacity=%d frames\n",
+            pcm_name, (unsigned long)buffer_frames, (unsigned long)period_frames, capacity);
 #endif
 #else
     (void)device;
 #endif
 
-    playback.buffer = malloc((size_t)target * CHANNELS * sizeof(*playback.buffer));
+    playback.buffer = malloc(RENDER_BUFFER_FRAMES * CHANNELS * sizeof(*playback.buffer));
     if (!playback.buffer)
     {
         fprintf(stderr, "SoundPlayer could not allocate its PCM buffer\n");
         close_playback();
         return 0;
     }
-    playback.target_frames = target;
+    playback.max_buffer_frames = capacity;
     playback.started_at_ns = now_ns;
     return 1;
 }
 
-#ifdef __linux__
+void SoundPlayer_buffer_through(uint64_t end_frame)
+{
+    playback.buffer_through = end_frame;
+}
+
+static int target_queue_frames(void)
+{
+    uint64_t audible = SoundPlayer_audible_frame();
+    uint64_t target = playback.buffer_through > audible ? playback.buffer_through - audible : 0;
+    if (target < RENDER_BUFFER_FRAMES)
+        target = RENDER_BUFFER_FRAMES;
+    return target < (uint64_t)playback.max_buffer_frames ? (int)target : playback.max_buffer_frames;
+}
+
+#ifdef SOUND_PLAYER_ALSA
 static int recover_playback(int error)
 {
+#ifdef ANIMAL_TALK_TEST
+    AnimalTalkTest_trace("alsa_recovery", "\"error\":%d,\"underrun\":%s,\"submitted\":%llu",
+                         error, error == -EPIPE ? "true" : "false", (unsigned long long)playback.frames_written);
+#endif
     if (error == -EAGAIN || error == -EINTR)
         return -EAGAIN;
 
@@ -187,7 +216,7 @@ static int recover_playback(int error)
 
 static int read_playback_queue(uint64_t now_ns, int* available)
 {
-#ifdef __linux__
+#ifdef SOUND_PLAYER_ALSA
     (void)now_ns;
     snd_pcm_sframes_t writable;
     snd_pcm_sframes_t queued;
@@ -209,24 +238,30 @@ static int read_playback_queue(uint64_t now_ns, int* available)
         return 0;
     }
     /* Hardware latency is useful for alignment. Fill against ring occupancy. */
-    snd_pcm_sframes_t refill_frames = writable -
-        (snd_pcm_sframes_t)(playback.capacity - playback.target_frames);
-    *available = refill_frames > playback.target_frames ?
-        playback.target_frames : refill_frames > 0 ? (int)refill_frames : 0;
     playback.queued_frames = queued > INT_MAX ? INT_MAX : queued > 0 ? (int)queued : 0;
+    int target = target_queue_frames();
+    snd_pcm_sframes_t refill_frames = writable -
+        (snd_pcm_sframes_t)(playback.capacity - target);
+    *available = refill_frames > target ? target : refill_frames > 0 ? (int)refill_frames : 0;
 #else
     uint64_t elapsed_us = (now_ns - playback.started_at_ns) / 1000;
     uint64_t consumed = elapsed_us * SOUND_PLAYER_SAMPLE_RATE / 1000000;
+#ifdef ANIMAL_TALK_TEST
+    if (playback.frames_written && consumed > playback.frames_written)
+        AnimalTalkTest_trace("simulated_starvation", "\"missing\":%llu,\"submitted\":%llu",
+                             (unsigned long long)(consumed - playback.frames_written),
+                             (unsigned long long)playback.frames_written);
+#endif
     playback.queued_frames = consumed < playback.frames_written ?
         (int)(playback.frames_written - consumed) : 0;
-    *available = playback.target_frames - playback.queued_frames;
+    *available = target_queue_frames() - playback.queued_frames;
 #endif
     return 1;
 }
 
 static int submit_playback_frames(int frames)
 {
-#ifdef __linux__
+#ifdef SOUND_PLAYER_ALSA
     const int16_t* samples = playback.buffer + playback.pending_offset * CHANNELS;
     snd_pcm_sframes_t written = snd_pcm_writei(playback.handle, samples, frames);
     if (written == -EPIPE || written == -ESTRPIPE)
@@ -263,7 +298,7 @@ int SoundPlayer_update(uint64_t now_ns)
         int pending = playback.pending_frames - playback.pending_offset;
         if (!pending)
         {
-            pending = budget;
+            pending = budget < RENDER_BUFFER_FRAMES ? budget : RENDER_BUFFER_FRAMES;
             render_audio(playback.buffer, pending);
             playback.pending_frames = pending;
             playback.pending_offset = 0;
@@ -278,6 +313,11 @@ int SoundPlayer_update(uint64_t now_ns)
         }
         if (!sent)
             break;
+#ifdef ANIMAL_TALK_TEST
+        AnimalTalkTest_pcm(playback.buffer + playback.pending_offset * CHANNELS, sent);
+        AnimalTalkTest_trace("submit", "\"first\":%llu,\"frames\":%d,\"queued_before\":%d",
+                             (unsigned long long)playback.frames_written, sent, playback.queued_frames);
+#endif
         remember_effects(playback.frames_written, sent);
         playback.frames_written += sent;
         playback.pending_offset += sent;
@@ -689,6 +729,17 @@ uint64_t SoundPlayer_notes_end(void)
             end = notes[i].end_frame;
     return end;
 }
+
+#ifdef ANIMAL_TALK_TEST
+int AnimalTalkTest_pending_notes(void)
+{
+    uint64_t audible = SoundPlayer_audible_frame();
+    int pending = 0;
+    for (int i = 0; i < note_count; ++i)
+        pending += notes[i].end_frame > audible;
+    return pending;
+}
+#endif
 
 void SoundPlayer_clear_notes(void)
 {

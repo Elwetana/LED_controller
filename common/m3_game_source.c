@@ -557,7 +557,7 @@ void Match3GameSource_process_message(const char* msg)
 void Match3GameSource_init(int n_leds, int time_speed, uint64_t current_time)
 {
     BasicSource_init(&match3_game_source.basic_source, n_leds, time_speed, source_config.colors[M3_GAME_SOURCE], current_time);
-    SoundPlayer_init(NULL, current_time);
+    SoundPlayer_init(NULL, current_time, 0);
     SoundPlayer_set_effect_backing_shift(2);
     for (int i = 0; i < M3_EFFECT_COUNT; ++i)
         match3_effects[i] = SoundPlayer_load_clip(effect_paths[i]);
