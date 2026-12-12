@@ -30,9 +30,9 @@ release_ms = 40
 gain_percent = 75
 
 [notes]
+G5 = g.wav
 C5 = c.wav
 E5 = e.wav
-G5 = g.wav
 
 [round.1]
 backing = backing.wav

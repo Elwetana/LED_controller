@@ -1,5 +1,8 @@
 #define _CRT_SECURE_NO_WARNINGS
 
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,6 +38,7 @@ enum
     TICK_FRAMES = SOUND_PLAYER_SAMPLE_RATE * 35 / 1000,
     SCHEDULED_BUFFER_MS = 160,
     MAX_EXTRA_TAP_DETAILS = 64,
+    TIMELINE_ENTRY_SIZE = 96,
     TOKEN_LENGTH = 32,
     ACTION_ID_LENGTH = 16,
     ACTION_REQUEST_SIZE = 24 + TOKEN_LENGTH + ACTION_ID_LENGTH + 8,
@@ -63,6 +67,12 @@ struct AnimalTalkPlayer
     int clue_index;
 };
 
+struct AnimalTalkPerformanceTap
+{
+    int64_t frame;
+    struct AnimalTalkAssignedNote assignment;
+};
+
 static struct
 {
     void* context;
@@ -74,6 +84,7 @@ static struct
     enum RoundPhase phase;
     struct AnimalTalkRound round;
     struct AnimalTalkLesson lesson;
+    int pitch_numbers[ANIMAL_TALK_MAX_PITCHES];
     SoundClip* backing;
     SoundClip* vocal;
     SoundClip* pitches[ANIMAL_TALK_MAX_PITCHES];
@@ -121,6 +132,12 @@ static struct
     } extra_taps[MAX_EXTRA_TAP_DETAILS];
     char report[256 + 16 * ANIMAL_TALK_MAX_NOTES +
                 (72 + ANIMAL_TALK_PITCH_NAME_SIZE) * MAX_EXTRA_TAP_DETAILS];
+    struct AnimalTalkPerformanceTap* played;
+    size_t played_count;
+    size_t played_capacity;
+    int timeline_incomplete;
+    char* timeline_report;
+    size_t timeline_report_capacity;
     uint64_t calibration_end;
     ws2811_led_t calibration_first;
     ws2811_led_t calibration_second;
@@ -249,7 +266,7 @@ static void show_state(char* response, size_t size, int player)
     int players = joined_players();
     int part_of_lesson = in_lesson(player);
     int active_pad = -1;
-    char pads_json[2 + ANIMAL_TALK_PADS_PER_PLAYER * (ANIMAL_TALK_PITCH_NAME_SIZE + 40)] = "";
+    char pads_json[2 + ANIMAL_TALK_PADS_PER_PLAYER * (ANIMAL_TALK_PITCH_NAME_SIZE + 56)] = "";
     if (part_of_lesson)
     {
         const struct AnimalTalkPads* pads = &game.lesson.players[player];
@@ -261,18 +278,19 @@ static void show_state(char* response, size_t size, int player)
             if (audible_tag == note_tag(player, i))
                 active_pad = i;
             length += snprintf(pads_json + length, sizeof(pads_json) - length,
-                               "%s{\"note\":\"%s\",\"colour\":\"#%06x\"}",
-                               i ? "," : "", game.rounds.pitches[pad->pitch].name, rhythm_rgb(pad->colour));
+                               "%s{\"note\":\"%s\",\"number\":%d,\"colour\":\"#%06x\"}",
+                               i ? "," : "", game.rounds.pitches[pad->pitch].name,
+                               game.pitch_numbers[pad->pitch], rhythm_rgb(pad->colour));
         }
     }
 
     snprintf(response, size,
              "{\"result\":\"ok\",\"revision\":\"%llu\",\"pads\":[%s],\"active_pad\":%d,\"phase\":\"%s\","
-             "\"players\":%d,\"part_of_lesson\":%s,\"round_id\":\"%llu\","
+             "\"players\":%d,\"player\":%d,\"part_of_lesson\":%s,\"round_id\":\"%llu\","
              "\"learned\":%d,\"vocabulary_revision\":\"%llu\",\"vocabulary_total\":%d,"
              "\"can_teach\":%s,\"can_show\":%s,\"has_intro\":%s}",
              (unsigned long long)++game.state_revision, pads_json, active_pad, phase_names[game.phase],
-             players,
+             players, player,
              part_of_lesson ? "true" : "false",
              (unsigned long long)game.round_id, learned_count(),
              (unsigned long long)game.vocabulary_revision, game.vocabulary.teachable_count,
@@ -602,10 +620,20 @@ static int start_demo(void)
     return 1;
 }
 
+static void clear_attempt_report(void)
+{
+    game.report[0] = '\0';
+    if (game.timeline_report)
+        game.timeline_report[0] = '\0';
+}
+
 static void start_response(void)
 {
     prepare_count_in();
     game.round_id = animal_talk_source.current_time;
+    clear_attempt_report();
+    game.played_count = 0;
+    game.timeline_incomplete = 0;
 #ifdef ANIMAL_TALK_TEST
     test_first_tap.phase = NULL;
     test_first_tap.frame = 0;
@@ -648,6 +676,81 @@ static void start_feedback(int success)
     game.phase = FEEDBACK;
 }
 
+static void record_performance_tap(int player, int pad, int64_t frame)
+{
+    if (game.timeline_incomplete)
+        return;
+
+    if (game.played_count == game.played_capacity)
+    {
+        size_t limit = SIZE_MAX / sizeof(*game.played);
+        size_t capacity = game.played_capacity ? game.played_capacity * 2 : 32;
+        if (game.played_capacity > limit / 2)
+            capacity = limit;
+        struct AnimalTalkPerformanceTap* played =
+            capacity > game.played_capacity ? realloc(game.played, capacity * sizeof(*played)) : NULL;
+        if (!played)
+        {
+            game.timeline_incomplete = 1;
+            fprintf(stderr, "Animal Talk could not record the complete performance timeline\n");
+            return;
+        }
+        game.played = played;
+        game.played_capacity = capacity;
+    }
+
+    game.played[game.played_count++] = (struct AnimalTalkPerformanceTap){frame, {player, pad}};
+}
+
+static int format_timeline_event(char* text, size_t size, const struct AnimalTalkPerformanceTap* event,
+                                 size_t index, const char* extra_fields)
+{
+    int player = event->assignment.player;
+    const struct AnimalTalkPad* pad = &game.lesson.players[player].entries[event->assignment.pad];
+    return snprintf(text, size,
+                    "%s{\"frame\":%lld,\"number\":%d,\"colour\":\"#%06x\",\"player\":%d%s}",
+                    index ? "," : "", (long long)event->frame, game.pitch_numbers[pad->pitch],
+                    rhythm_rgb(pad->colour), player, extra_fields);
+}
+
+static int build_timeline_report(void)
+{
+    if (game.timeline_incomplete)
+        return 0;
+
+    size_t score_length = strlen(game.report) - 1;    // Replace the report's final brace with the timeline.
+    size_t fixed_size = score_length + 128 + (size_t)game.round.note_count * TIMELINE_ENTRY_SIZE;
+    if (game.played_count > (SIZE_MAX - fixed_size) / TIMELINE_ENTRY_SIZE)
+        return 0;
+    size_t size = fixed_size + game.played_count * TIMELINE_ENTRY_SIZE;
+    if (size > game.timeline_report_capacity)
+    {
+        char* report = realloc(game.timeline_report, size);
+        if (!report)
+            return 0;
+        game.timeline_report = report;
+        game.timeline_report_capacity = size;
+    }
+
+    char* report = game.timeline_report;
+    memcpy(report, game.report, score_length);
+    size_t length = score_length + snprintf(report + score_length, size - score_length,
+                                            ",\"timeline\":{\"beat_frames\":%llu,\"phrase_frames\":%llu,\"expected\":[",
+                                            (unsigned long long)game.round.beat_frames,
+                                            (unsigned long long)(game.round.end_frame - game.round.start_frame));
+    for (int i = 0; i < game.round.note_count; ++i)
+    {
+        struct AnimalTalkPerformanceTap event = {(int64_t)game.round.notes[i].offset_frames, game.lesson.notes[i]};
+        length += format_timeline_event(report + length, size - length, &event, i,
+                                        game.matched[i] ? ",\"matched\":true" : ",\"matched\":false");
+    }
+    length += snprintf(report + length, size - length, "],\"played\":[");
+    for (size_t i = 0; i < game.played_count; ++i)
+        length += format_timeline_event(report + length, size - length, &game.played[i], i, "");
+    strcpy(report + length, "]}}");
+    return 1;
+}
+
 static void finish_response(void)
 {
     int matches = 0;
@@ -687,6 +790,13 @@ static void finish_response(void)
     snprintf(game.report + length, sizeof(game.report) - length,
              "],\"extra_taps_omitted\":%u,\"success\":%s,\"super_tap\":%s}}",
              game.extra - recorded, success ? "true" : "false", game.super_tap ? "true" : "false");
+    if (!build_timeline_report())
+    {
+        if (!game.timeline_incomplete)
+            fprintf(stderr, "Animal Talk could not format the performance timeline\n");
+        size_t end = strlen(game.report) - 1;
+        snprintf(game.report + end, sizeof(game.report) - end, ",\"timeline\":null}");
+    }
 
     if (!success)
     {
@@ -761,6 +871,7 @@ static const char* play_tap(int player, int pad, char* response, size_t size)
     if (count_in && best < 0)
         return "{\"result\":\"ignored\"}";
 
+    record_performance_tap(player, pad, frame);
     record_activity(0);
     if (best >= 0)
         duration = game.round.notes[best].duration_frames;
@@ -795,9 +906,12 @@ static const char* play_tap(int player, int pad, char* response, size_t size)
 
 static void end_lesson(void)
 {
+    clear_attempt_report();
     if (game.phase == COUNT_IN || game.phase == RESPONSE)
         snprintf(game.report, sizeof(game.report), "{\"result\":\"cancelled\",\"round_id\":\"%llu\"}",
                  (unsigned long long)game.round_id);
+    else
+        game.round_id = 0;
     schedule_section(0, 0, 0);
     SoundPlayer_clear_notes();
     game.lesson = (struct AnimalTalkLesson){0};
@@ -822,6 +936,74 @@ static const char* admin_reply(char* response, size_t size)
              "{\"result\":\"ok\",\"phase\":\"%s\",\"learned\":%d,\"vocabulary_total\":%d}",
              phase_names[game.phase], learned_count(), game.vocabulary.teachable_count);
     return response;
+}
+
+static int read_pitch_semitone(const char* note, int* semitone)
+{
+    const char letters[] = "CDEFGAB";
+    const int natural[] = {0, 2, 4, 5, 7, 9, 11};
+    if (!*note)
+        return 0;
+    const char* letter = strchr(letters, toupper((unsigned char)*note++));
+    if (!letter)
+        return 0;
+
+    int step = natural[letter - letters];
+    while (*note == '#' || *note == 'b' || *note == 'B')
+        step += *note++ == '#' ? 1 : -1;
+
+    char* end;
+    errno = 0;
+    long octave = strtol(note, &end, 10);
+    if (end == note || *end || errno || octave < INT_MIN / 16 || octave > INT_MAX / 16)
+        return 0;
+    *semitone = (int)octave * 12 + step;
+    return 1;
+}
+
+struct LessonPitch
+{
+    int index;
+    int semitone;
+    int written_pitch;
+};
+
+static int compare_lesson_pitches(const void* first, const void* second)
+{
+    const struct LessonPitch* a = first;
+    const struct LessonPitch* b = second;
+    if (a->written_pitch != b->written_pitch)
+        return b->written_pitch - a->written_pitch;
+    if (a->semitone != b->semitone)
+        return a->semitone < b->semitone ? -1 : 1;
+    return a->index - b->index;
+}
+
+static void number_lesson_pitches(void)
+{
+    struct LessonPitch pitches[ANIMAL_TALK_MAX_PITCHES];
+    int count = 0;
+    memset(game.pitch_numbers, 0, sizeof(game.pitch_numbers));
+    for (int i = 0; i < game.round.note_count; ++i)
+    {
+        int index = game.round.notes[i].pitch;
+        if (game.pitch_numbers[index])
+            continue;
+        game.pitch_numbers[index] = 1;
+        struct LessonPitch pitch = { .index = index };
+        pitch.written_pitch = read_pitch_semitone(game.rounds.pitches[index].name, &pitch.semitone);
+        pitches[count++] = pitch;
+    }
+
+    // Keep custom pitch names valid and put them after named pitches in declaration order.
+    qsort(pitches, count, sizeof(pitches[0]), compare_lesson_pitches);
+    int number = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        if (!i || !pitches[i].written_pitch || pitches[i].semitone != pitches[i - 1].semitone)
+            ++number;
+        game.pitch_numbers[pitches[i].index] = number;
+    }
 }
 
 static void set_lesson(const struct AnimalTalkLesson* plan, int note_count)
@@ -869,6 +1051,9 @@ static const char* start_teach(void)
 
     game.round = game.rounds.entries[round];
     set_lesson(&plan, game.round.note_count);
+    number_lesson_pitches();
+    clear_attempt_report();
+    game.round_id = 0;
     game.backing = game.backings[round];
     game.vocal = game.vocals[round];
     game.next_round[count] = round + 1;
@@ -995,7 +1180,11 @@ static const char* handle_request(char* request, char* response, size_t size)
     if (!strcmp(request, "join_info"))
         return join_info(response, size);
     if (!strcmp(request, "report"))
+    {
+        if (game.timeline_report && game.timeline_report[0])
+            return game.timeline_report;
         return game.report[0] ? game.report : "{\"result\":\"pending\"}";
+    }
 
     if (!strcmp(request, "admin_status"))
         return admin_reply(response, size);
@@ -1313,6 +1502,8 @@ static void AnimalTalk_destruct(void)
         zmq_ctx_term(game.context);
     if (game.owns_audio)
         SoundPlayer_destruct();
+    free(game.played);
+    free(game.timeline_report);
     memset(&game, 0, sizeof(game));
 }
 

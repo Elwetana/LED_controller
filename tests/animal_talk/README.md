@@ -21,7 +21,7 @@ In one terminal, start an isolated test stack. Use a fresh output directory for 
 python3 server.py --web /path/to/LED_programs --output results/baseline --tempo 120
 ```
 
-After the server prints `READY`, run the browser checks in a second terminal. The test exits with status 1 when an assertion fails and still writes the case results. To run only a subset, pass `--only play`, `--only network`, `--only admin`, `--only endurance`, or `--only traffic` with `--traffic`.
+After the server prints `READY`, run the browser checks in a second terminal. The test exits with status 1 when an assertion fails and still writes the case results. To run only a subset, pass `--only play`, `--only feedback`, `--only network`, `--only admin`, `--only endurance`, or `--only traffic` with `--traffic`.
 
 ```sh
 node browser.mjs --output results/baseline/browser-results.json
@@ -45,10 +45,13 @@ The play group checks perfect performances with two through six clients and chec
 node browser.mjs --only play \
   --plan '{"skip":[2],"timingError":12,"offsets":{"0":5},"extra":[{"player":0,"pad":0,"atMs":120}]}'
 node browser.mjs --only network --offline-ms 700
+node browser.mjs --only feedback
 node browser.mjs --only traffic --traffic 30
 ```
 
 The network group drops a successful tap reply and verifies that the retry uses the same action ID and scores the tap only once. It also checks that a submitted action retries across a brief offline period, that the next action waits for a pending reply, and that idle browsers send no status requests. The traffic group generates artificial load with six concurrent status requests per browser per burst, for 1,080 requests with six browsers and 30 bursts. The controller can inject stalls with `--stall-every 35 --stall-ms 90`. Set `--update-ms 20` to approximate the production controller's 20 ms frame interval. The test defaults to 5 ms to keep scheduling error small during browser input tests.
+
+The feedback group checks numbered pads with six players, compares a failed performance across three phones, and verifies the scroll and report lifecycle. It also injects a report with exact simultaneous and post-excerpt onsets to check the layout independently of browser delivery jitter.
 
 | File | What it records |
 |---|---|

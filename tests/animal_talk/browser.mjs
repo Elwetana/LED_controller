@@ -16,7 +16,7 @@ const {values: options} = parseArgs({options: {
 }});
 const base = new URL(options.url);
 const plan = JSON.parse(options.plan);
-assert.ok(["all", "play", "network", "endurance", "traffic", "admin"].includes(options.only), "Unknown test group");
+assert.ok(["all", "play", "feedback", "network", "endurance", "traffic", "admin"].includes(options.only), "Unknown test group");
 assert.ok(Number.isInteger(Number(options.repeats)) && Number(options.repeats) > 0, "Invalid repeat count");
 assert.ok(Number.isInteger(Number(options.traffic)) && Number(options.traffic) >= 0, "Invalid traffic count");
 assert.ok(Number.isInteger(Number(options["offline-ms"])) && Number(options["offline-ms"]) > 0, "Invalid offline duration");
@@ -122,6 +122,13 @@ async function report() {
     return response.json();
 }
 
+function completedReport(attempt) {
+    return until("score report", async () => {
+        const result = await report();
+        return result.result === "complete" && result.round_id === attempt && result;
+    });
+}
+
 async function playPerformance({skip = [], offsets = {}, extra = [], timingError = 0} = {}) {
     await click("#play");
     const state = await phase("count_in");
@@ -148,10 +155,7 @@ async function playPerformance({skip = [], offsets = {}, extra = [], timingError
             document.querySelectorAll("#pads button")[pad].click();
             resolve();
         }, Math.max(0, at - Date.now()))))), taps[player])));
-    const result = await until("score report", async () => {
-        const result = await report();
-        return result.result === "complete" && result.round_id === state.attempt && result;
-    });
+    const result = await completedReport(state.attempt);
     const done = await snapshot();
     assert.equal(done.attempt, state.attempt);
     if (done.first_tap_phase)
@@ -215,7 +219,7 @@ async function endurance() {
 
 async function perfect(count) {
     await teach(count);
-    const {result} = await playPerformance();
+    const {result} = await playPerformance({timingError: -20});
     assert.equal(result.score.success, true, JSON.stringify(result.score));
     assert.equal(result.score.extra, 0);
     await phase("lobby");
@@ -233,6 +237,193 @@ async function boundary(offset, expectMatch = true) {
     assert.equal(result.score.timing_ms[0] !== null, expectMatch, JSON.stringify(evidence));
     assert.equal(result.score.extra, 0, JSON.stringify(evidence));
     return evidence;
+}
+
+async function afterBackingStarts() {
+    const lesson = await teach(2);
+    const first = lesson.events[0];
+    const {page} = players.find(player => player.session === lesson.sessions[first.player]);
+    await page.evaluate(pad => {
+        const status = document.querySelector("#status");
+        const observer = new MutationObserver(() => {
+            if (status.textContent !== "Your turn.") return;
+            observer.disconnect();
+            document.querySelectorAll("#pads button")[pad].click();
+        });
+        observer.observe(status, {childList: true});
+    }, first.pad);
+    await click("#play");
+    const state = await phase("count_in");
+    const result = await completedReport(state.attempt);
+    const done = await snapshot();
+    const offset = done.first_tap_frame - state.backing_start;
+    assert.equal(done.first_tap_phase, "response");
+    assert.ok(offset >= 0 && offset <= state.tolerance, "Harness tap arrived outside the response tolerance");
+    assert.notEqual(result.score.timing_ms[0], null);
+    return {offsetMs: offset * 1000 / settings.rate, score: result.score};
+}
+
+function validateTimeline(result, performance) {
+    const {score, timeline} = result;
+    assert.deepEqual(timeline.expected.map(({frame, player}) => [frame, player]),
+                     performance.events.map(({offset, player}) => [offset, player]));
+    assert.deepEqual(timeline.expected.map(note => note.number), [1, 2, 3, 1, 2, 3]);
+    assert.equal(timeline.expected.filter(note => note.matched).length, score.matched);
+    assert.equal(timeline.played.length, score.matched + score.extra);
+    assert.ok(timeline.played.every((note, i, notes) => i === 0 || note.frame >= notes[i - 1].frame));
+}
+
+async function feedbackOn(player, result, lesson) {
+    const {page, session} = players[player];
+    const playerSlot = lesson.sessions.indexOf(session);
+    await page.locator("#performance-feedback").waitFor();
+    const expected = result.timeline.expected.filter(note => note.player === playerSlot);
+    const matched = expected.filter(note => note.matched).length;
+    assert.equal(await page.locator("#performance-group").textContent(),
+                 "Group: " + result.score.matched + "/" + result.score.expected + " matched");
+    assert.equal(await page.locator("#performance-you").textContent(),
+                 "You: " + matched + "/" + expected.length + " matched");
+
+    const rows = {};
+    for (const row of ["expected", "played"]) {
+        rows[row] = await page.locator(".performance-" + row + " .performance-note").evaluateAll(notes => {
+            const origin = notes[0]?.closest(".performance-track").getBoundingClientRect().left;
+            return notes.map(note => {
+                const rect = note.getBoundingClientRect();
+                return {
+                    number: Number(note.textContent), frame: Number(note.dataset.frame),
+                    player: Number(note.dataset.player), lane: Number(note.dataset.lane),
+                    mine: note.classList.contains("is-mine"),
+                    colour: note.style.getPropertyValue("--performance-note-colour").trim(),
+                    x: rect.left - origin, width: rect.width
+                };
+            });
+        });
+        assert.deepEqual(rows[row].map(({number, frame, player, mine, colour}) =>
+            ({number, frame, player, mine, colour})), result.timeline[row].map(note => ({
+            number: note.number, frame: note.frame, player: note.player,
+            mine: note.player === playerSlot, colour: note.colour
+        })));
+        assert.ok(rows[row].every(note => note.width >= 24));
+        const laneEnds = new Map();
+        for (const note of rows[row]) {
+            assert.ok(note.x + 0.1 >= (laneEnds.get(note.lane) ?? 0), "Notes overlap in the same lane");
+            laneEnds.set(note.lane, note.x + note.width);
+        }
+    }
+
+    const [first, second] = rows.expected;
+    const scale = (second.x - first.x) / (second.frame - first.frame);
+    assert.ok(scale > 0);
+    for (const note of [...rows.expected, ...rows.played])
+        assert.ok(Math.abs(note.x - (first.x + (note.frame - first.frame) * scale)) < 1,
+                  "Note does not use the shared continuous time axis");
+    return rows;
+}
+
+async function numberedPerformance() {
+    const lesson = await teach(6);
+    const labels = await Promise.all(players.map(({page}) => page.locator("#pads button:visible").allTextContents()));
+    assert.deepEqual(labels.flat().sort(), ["1", "1", "2", "2", "3", "3"]);
+    for (const [i, event] of lesson.events.entries()) {
+        const player = players.findIndex(client => client.session === lesson.sessions[event.player]);
+        assert.equal(labels[player][event.pad], String(i % 3 + 1));
+    }
+    const {result, performance} = await playPerformance({timingError: -20});
+    validateTimeline(result, performance);
+    assert.equal(result.score.success, true);
+    assert.equal(result.score.extra, 0);
+    for (const number of [1, 2, 3]) {
+        const assigned = result.timeline.expected.filter(note => note.number === number);
+        assert.equal(new Set(assigned.map(note => note.colour)).size, 2);
+    }
+    await phase("lobby");
+    for (const {page} of players) assert.equal(await page.locator("#performance-feedback").isVisible(), false);
+    return result.score;
+}
+
+async function failedPerformanceFeedback() {
+    const lesson = await teach(3);
+    const playerFor = index => players.findIndex(client => client.session === lesson.sessions[lesson.events[index].player]);
+    const {page} = players[0];
+    await page.setViewportSize({width: 200, height: 720});
+    const pads = await Promise.all(players.map(({page}) => page.locator("#pads button:visible").allTextContents()));
+    const {result, performance} = await playPerformance({
+        skip: [3, 4], offsets: {0: -70, 1: 120, 2: -120, 5: 35},
+        extra: [
+            {player: playerFor(0), pad: lesson.events[0].pad, atMs: 660},
+            {player: playerFor(1), pad: lesson.events[1].pad, atMs: 660},
+            {player: playerFor(0), pad: lesson.events[0].pad, atMs: 668}
+        ]
+    });
+    assert.equal(result.score.success, false);
+    assert.ok(result.score.missed > 0 && result.score.extra >= 3);
+    validateTimeline(result, performance);
+    const {expected, played} = result.timeline;
+    assert.equal(played[0].number, expected[0].number);
+    assert.ok(played[0].frame < 0, "An accepted early tap should precede the backing start");
+    assert.deepEqual(played.slice(1, 3).map(note => note.number), [3, 2]);
+    assert.ok(played.some(note => note.number === 3 && note.frame > expected[5].frame), "Missing late tap");
+    assert.ok(played.some((note, i) => i > 0 && note.frame - played[i - 1].frame <= settings.rate / 25),
+              "The close inputs did not reach the controller together");
+
+    await phase("result");
+    const reports = await Promise.all(players.map((_, player) => feedbackOn(player, result, lesson)));
+    assert.ok(reports.every(rows => rows.played.some(note => note.lane > 0)));
+    const distance = await page.locator(".performance-scroll").evaluate(scroll => {
+        const elements = [".performance-expected .performance-note", ".performance-played .performance-note", ".performance-beats"]
+            .map(selector => scroll.querySelector(selector));
+        const before = elements.map(element => element.getBoundingClientRect().left);
+        scroll.scrollLeft = scroll.scrollWidth;
+        const after = elements.map(element => element.getBoundingClientRect().left);
+        return {offset: scroll.scrollLeft, movement: before.map((x, i) => x - after[i])};
+    });
+    assert.ok(distance.offset > 0, "Narrow viewport failed to scroll");
+    assert.ok(distance.movement.every(movement => Math.abs(movement - distance.offset) < 1));
+
+    await players[1].page.reload();
+    await feedbackOn(1, result, lesson);
+
+    // Exercise exact ties and a post-excerpt onset independently of browser delivery jitter.
+    const tiedReport = structuredClone(result);
+    const tied = tiedReport.timeline.played;
+    tied.at(-2).frame = tied.at(-3).frame;
+    tied.at(-1).frame = tiedReport.timeline.phrase_frames + settings.rate / 20;
+    const reconnecting = players[1].page;
+    const reportUrl = new URL("/animal_talk/report", base).href;
+    await reconnecting.route(reportUrl, route => route.fulfill({json: tiedReport}));
+    await reconnecting.reload();
+    const tiedRows = await feedbackOn(1, tiedReport, lesson);
+    assert.equal(tiedRows.played.at(-3).x, tiedRows.played.at(-2).x);
+    assert.notEqual(tiedRows.played.at(-3).lane, tiedRows.played.at(-2).lane);
+    assert.ok(tiedRows.played.at(-1).x > tiedRows.expected.at(-1).x);
+    await reconnecting.unroute(reportUrl);
+    await reconnecting.reload();
+    await feedbackOn(1, result, lesson);
+    await click("#demo");
+    await phase("demo");
+    await page.locator("#performance-feedback").waitFor({state: "hidden"});
+    await phase("ready");
+    await feedbackOn(0, result, lesson);
+
+    const [retry] = await Promise.all([
+        playPerformance({skip: lesson.events.map((_, i) => i)}),
+        phase("count_in").then(() => page.locator("#performance-feedback").waitFor({state: "hidden"}))
+    ]);
+    assert.notEqual(retry.result.round_id, result.round_id);
+    validateTimeline(retry.result, retry.performance);
+    assert.deepEqual(retry.result.timeline.played, []);
+    assert.deepEqual(retry.result.timeline.expected.map(({matched, ...note}) => note),
+                     expected.map(({matched, ...note}) => note));
+    await phase("result");
+    await feedbackOn(0, retry.result, lesson);
+    assert.deepEqual(await Promise.all(players.map(({page}) => page.locator("#pads button:visible").allTextContents())), pads);
+    await click("#cancel");
+    await phase("lobby");
+    await click("#teach");
+    await phase("lesson");
+    await page.locator("#performance-feedback").waitFor({state: "hidden"});
+    return {first: result, retry: retry.result.score, scroll: distance.offset};
 }
 
 async function lostTapReply() {
@@ -353,7 +544,7 @@ try {
         for (let count = 2; count <= 6; ++count)
             await runCase("perfect performance with " + count + " players", () => perfect(count));
         await runCase("first note targeted 70 ms before backing", () => boundary(-70));
-        await runCase("first note targeted 35 ms after backing", () => boundary(35));
+        await runCase("first note after backing starts", afterBackingStarts);
         await runCase("tap outside first note tolerance during count-in", () => boundary(-220, false));
         await runCase("simultaneous and closely spaced taps", async () => {
             await teach(3);
@@ -377,6 +568,10 @@ try {
         await runCase("action retry across temporary network interruption", temporaryOffline);
         await runCase("idle lesson does not poll status", idleStatusRequests);
         await runCase("action buttons wait for a pending retry", actionButtonsDuringRetry);
+    }
+    if (["all", "feedback"].includes(options.only)) {
+        await runCase("numbered shared pitches and a correct performance", numberedPerformance);
+        await runCase("failed timeline, personal highlights, scrolling and retry", failedPerformanceFeedback);
     }
     if (["all", "admin"].includes(options.only)) {
         await runCase("Super tap during the count-in", () => superTap("count_in"));

@@ -1,8 +1,8 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.36 — action retries and count-in playback
+**Version:** 0.37 — performance feedback
 
-**Date:** 2026-12-08
+**Date:** 2026-12-12
 
 **Status:** M1 and two-player M2 tested on the tree. Show, Teach and Vocabulary are implemented. M3a playback has been verified on the Pi with synthetic audio and simulated LEDs. Production recordings and verification on the tree are pending.
 
@@ -309,11 +309,15 @@ Implement Showing, Teaching, shared vocabulary, word reveal, and the private con
 
 **Show** plays a clue once, silently. Any joined player with a clue can request their own when idle. **Teach** starts a music lesson. While the lesson is waiting, any joined player can play the demonstration, start an attempt, retry after a miss, or end the lesson. The first valid playback request starts the action and concurrent requests get a busy response. The controller tries the starting round named under `[animal_talk]` and cycles through the rounds in file order for each group size. It skips any round that cannot give everyone a turn with the available colours and at most two pads per person. Teach is unavailable when no round fits.
 
-Teach assigns pads when the lesson starts. With fewer pitches than players, it shares the most frequent pitches first and tries alternating their occurrences. It tries other ways to distribute the occurrences or other shared pitches if necessary. With more pitches than players, some players get two pads side by side. Teach shuffles the players and palette colours when applying a valid assignment. The tree shows the sounding pad's colour during the demonstration, and the phone highlights that pad. Demonstration and response retries keep the assignment. A player joining during a lesson can take part in the next one.
+Teach assigns pads when the lesson starts. With fewer pitches than players, it shares the most frequent pitches first and tries alternating their occurrences. It tries other ways to distribute the occurrences or other shared pitches if necessary. With more pitches than players, some players get two pads side by side. Teach shuffles the players and palette colours when applying a valid assignment. The phone labels distinct pitches from lowest to highest, starting at 1. Pads that share a pitch keep the same number and their assigned colours. Standard note names determine pitch order. Custom labels follow in declaration order. The tree shows the sounding pad's colour during the demonstration, and the phone highlights that pad. Demonstration and response retries keep the assignment and numbering. A player joining during a lesson can take part in the next one.
 
 The provisional success rule requires a match for every expected note within the configured timing window. Extra taps are reported in the browser console. On success the tree draws one unlearned word, displays its sign, plays its Czech WAV, and displays the sign again. All joined phones can open **Vocabulary** to see the learned signs and glosses. When the tree is idle, each learned entry can display its sign silently for the configured sign duration. Learned words survive phone reconnection, source changes, and controller restarts. Progress expires 60 minutes after the last accepted game interaction. Background status checks do not extend the session. Returning to Animal Talk opens the lobby with any saved words. After every word has been learned, Show and Vocabulary remain available.
 
 Each completed failed attempt increases the lesson's current timing tolerance by 2.5%, rounded to an audio frame. Growth stops at the excerpt length, which already covers every possible offset during a response. Replaying the demonstration keeps the widened tolerance. A new Teach lesson starts from its round's configured `tolerance_ms`. The round report logs the tolerance used to score that attempt.
+
+After an unsuccessful attempt, each participating phone shows the collective performance as two rows, **Expected** and **Played**. The controller supplies the authored onset frames, actual tap frames, assigned players and colours, and existing match results. Both rows share a continuous axis relative to the start of the backing. **Played** keeps every accepted tap, including unmatched taps and any accepted onsets outside the score's range, in arrival order. The phone outlines the owner's notes in both rows and shows the group and personal matched counts.
+
+The rows and beat grid scroll together. Rectangles have a target width of at least 24 CSS pixels and each lane is about 32 pixels high. When rectangles overlap, extra lanes keep them individually visible at their true onset. The comparison stays visible in the discussion phase, hides during a demonstration or a new attempt, and is replaced by the latest failure. Reconnecting restores it for the same attempt.
 
 The controller publishes changes to a joined phone's panel over an event stream. Phones keep the last panel state during transport failures and retry submitted actions with the same action ID. The controller returns the cached result for duplicate deliveries so one action is applied once. While an action is pending, the phone disables the next menu action and keeps playable pads available.
 
@@ -461,3 +465,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.34 | 2026-12-08 | Added configurable dark note separators and tap audio diagnostics. Aligned the description of Teach draws with the personal clue pool. |
 | 0.35 | 2026-12-08 | Increased the timing tolerance by 2.5% after each failed attempt and restored the configured tolerance at the start of each new lesson. |
 | 0.36 | 2026-12-11 | Pushed game updates to phones, retried actions safely, accepted early matching taps, and increased the queue headroom for scheduled metronome playback. |
+| 0.37 | 2026-12-12 | Added numbered pads and shared performance timelines with personal highlighting after failed attempts. |
