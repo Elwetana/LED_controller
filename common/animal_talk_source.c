@@ -61,6 +61,11 @@ static const char* const phase_names[] =
     "showing", "reveal", "word_preview", "calibration"
 };
 
+enum RoundCompatibility
+{
+    ROUND_UNCHECKED, ROUND_COMPATIBLE, ROUND_INCOMPATIBLE
+};
+
 struct AnimalTalkPlayer
 {
     char token[TOKEN_LENGTH + 1];
@@ -92,8 +97,9 @@ static struct
     struct AnimalTalkRounds rounds;
     SoundClip* backings[ANIMAL_TALK_MAX_ROUNDS];
     SoundClip* vocals[ANIMAL_TALK_MAX_ROUNDS];
-    int next_round[PLAYER_COUNT + 1];
-    int playable_round[PLAYER_COUNT + 1];
+    enum RoundCompatibility round_compatibility[PLAYER_COUNT + 1][ANIMAL_TALK_MAX_ROUNDS];
+    int active_round;
+    int tried_rounds[ANIMAL_TALK_MAX_ROUNDS];
     struct AnimalTalkVocabulary vocabulary;
     SoundClip* glosses[ANIMAL_TALK_MAX_WORDS];
     struct AnimalTalkProgress progress;
@@ -185,7 +191,7 @@ static void record_activity(int changed)
     if (changed || expires != game.progress.expires)
     {
         game.progress.expires = expires;
-        if (game.progress.intro_played || learned_count())
+        if (game.progress.intro_played || game.progress.completed_rounds[0] || learned_count())
             save_progress(game.progress);
     }
 }
@@ -219,29 +225,64 @@ static unsigned int rhythm_rgb(int colour)
     return game.vocabulary.rhythm.colours[colour].rgb;
 }
 
+static int round_is_compatible(int players, int round)
+{
+    enum RoundCompatibility* compatibility = &game.round_compatibility[players][round];
+    if (*compatibility == ROUND_UNCHECKED)
+    {
+        struct AnimalTalkLesson candidate;
+        *compatibility = AnimalTalk_assign_pads(&game.rounds.entries[round], players, game.vocabulary.rhythm.count,
+                                              &candidate) ? ROUND_COMPATIBLE : ROUND_INCOMPATIBLE;
+    }
+    return *compatibility == ROUND_COMPATIBLE;
+}
+
 static int next_round_for_players(int players)
 {
     if (players < 2)
         return -1;
 
-    /* Polling the lobby only needs feasibility, which depends on group size. */
-    int cached = game.playable_round[players];
-    if (cached)
-        return cached > 0 ? cached - 1 : -1;
-
-    int start = game.next_round[players] ? game.next_round[players] : game.rounds.preferred;
-    struct AnimalTalkLesson candidate;
+    int best = -1;
+    int best_completed = 1;
     for (int i = 0; i < game.rounds.count; ++i)
     {
-        int index = (start + i) % game.rounds.count;
-        if (AnimalTalk_assign_pads(&game.rounds.entries[index], players, game.vocabulary.rhythm.count, &candidate))
-        {
-            game.playable_round[players] = index + 1;
-            return index;
-        }
+        const struct AnimalTalkRound* round = &game.rounds.entries[i];
+        int completed = AnimalTalk_round_completed(&game.progress, round->number);
+        if (best >= 0 && (completed > best_completed ||
+                         (completed == best_completed && round->difficulty >= game.rounds.entries[best].difficulty)))
+            continue;
+        if (!round_is_compatible(players, i))
+            continue;
+        best = i;
+        best_completed = completed;
     }
-    game.playable_round[players] = -1;
-    return -1;
+    return best;
+}
+
+static int different_round_for_players(int players)
+{
+    if (players < 2)
+        return -1;
+
+    /* Start with unseen alternatives, in ascending difficulty and then file order. */
+    int best = -1;
+    for (int i = 0; i < game.rounds.count; ++i)
+    {
+        if (i == game.active_round)
+            continue;
+        if (best >= 0 && (game.tried_rounds[i] > game.tried_rounds[best] ||
+                         (game.tried_rounds[i] == game.tried_rounds[best] &&
+                          game.rounds.entries[i].difficulty >= game.rounds.entries[best].difficulty)))
+            continue;
+        if (round_is_compatible(players, i))
+            best = i;
+    }
+    return best;
+}
+
+static int waiting_for_lesson(void)
+{
+    return game.phase == LESSON || game.phase == READY || game.phase == RESULT;
 }
 
 static int in_lesson(int player)
@@ -288,13 +329,14 @@ static void show_state(char* response, size_t size, int player)
              "{\"result\":\"ok\",\"revision\":\"%llu\",\"pads\":[%s],\"active_pad\":%d,\"phase\":\"%s\","
              "\"players\":%d,\"player\":%d,\"part_of_lesson\":%s,\"round_id\":\"%llu\","
              "\"learned\":%d,\"vocabulary_revision\":\"%llu\",\"vocabulary_total\":%d,"
-             "\"can_teach\":%s,\"can_show\":%s,\"has_intro\":%s}",
+             "\"can_teach\":%s,\"can_change_lesson\":%s,\"can_show\":%s,\"has_intro\":%s}",
              (unsigned long long)++game.state_revision, pads_json, active_pad, phase_names[game.phase],
              players, player,
              part_of_lesson ? "true" : "false",
              (unsigned long long)game.round_id, learned_count(),
              (unsigned long long)game.vocabulary_revision, game.vocabulary.teachable_count,
              game.phase == LOBBY && next_round_for_players(players) >= 0 ? "true" : "false",
+             waiting_for_lesson() && different_round_for_players(players) >= 0 ? "true" : "false",
              game.players[player].clue_index >= 0 ? "true" : "false",
              game.intro_sound ? "true" : "false");
 }
@@ -627,10 +669,8 @@ static void clear_attempt_report(void)
         game.timeline_report[0] = '\0';
 }
 
-static void start_response(void)
+static void reset_attempt(void)
 {
-    prepare_count_in();
-    game.round_id = animal_talk_source.current_time;
     clear_attempt_report();
     game.played_count = 0;
     game.timeline_incomplete = 0;
@@ -641,6 +681,13 @@ static void start_response(void)
     memset(game.matched, 0, sizeof(game.matched));
     game.extra = 0;
     game.super_tap = 0;
+}
+
+static void start_response(void)
+{
+    prepare_count_in();
+    game.round_id = animal_talk_source.current_time;
+    reset_attempt();
     schedule_section(game.round.beats_per_bar, game.backing_start, game.section_end);
     // Drop back to the interactive buffer before the first eligible tap.
     uint64_t first_note = game.backing_start + game.round.notes[0].offset_frames;
@@ -672,7 +719,8 @@ static void start_feedback(int success)
     else
         schedule_section(1, 0, 0);
 
-    record_activity(0);
+    int completed = success && AnimalTalk_complete_round(&game.progress, game.round.number);
+    record_activity(completed);
     game.phase = FEEDBACK;
 }
 
@@ -813,11 +861,6 @@ static void finish_response(void)
     start_feedback(success);
 }
 
-static int waiting_for_lesson(void)
-{
-    return game.phase == LESSON || game.phase == READY || game.phase == RESULT;
-}
-
 static const char* play_tap(int player, int pad, char* response, size_t size)
 {
     int count_in = game.phase == COUNT_IN;
@@ -926,8 +969,7 @@ static void reset_progress(void)
     for (int i = 0; i < game.vocabulary.word_count; ++i)
         game.vocabulary.words[i].learned = 0;
     ++game.vocabulary_revision;
-    memset(game.next_round, 0, sizeof(game.next_round));
-    memset(game.playable_round, 0, sizeof(game.playable_round));
+    memset(game.tried_rounds, 0, sizeof(game.tried_rounds));
 }
 
 static const char* admin_reply(char* response, size_t size)
@@ -1034,6 +1076,27 @@ static void set_lesson(const struct AnimalTalkLesson* plan, int note_count)
     }
 }
 
+static int start_lesson(int round, int count)
+{
+    struct AnimalTalkLesson plan;
+    if (!AnimalTalk_assign_pads(&game.rounds.entries[round], count, game.vocabulary.rhythm.count, &plan))
+        return 0;
+
+    game.active_round = round;
+    game.round = game.rounds.entries[round];
+    set_lesson(&plan, game.round.note_count);
+    number_lesson_pitches();
+    reset_attempt();
+    game.round_id = 0;
+    game.backing = game.backings[round];
+    game.vocal = game.vocals[round];
+    schedule_section(0, 0, 0);
+    SoundPlayer_clear_notes();
+    game.phase = LESSON;
+    game.players_changed = 1;
+    return 1;
+}
+
 static const char* start_teach(void)
 {
     if (game.phase != LOBBY)
@@ -1045,21 +1108,24 @@ static const char* start_teach(void)
     if (count < 2)
         return "{\"result\":\"waiting_for_players\"}";
     int round = next_round_for_players(count);
-    struct AnimalTalkLesson plan;
-    if (round < 0 || !AnimalTalk_assign_pads(&game.rounds.entries[round], count, game.vocabulary.rhythm.count, &plan))
+    if (round < 0 || !start_lesson(round, count))
         return "{\"result\":\"no_round\"}";
 
-    game.round = game.rounds.entries[round];
-    set_lesson(&plan, game.round.note_count);
-    number_lesson_pitches();
-    clear_attempt_report();
-    game.round_id = 0;
-    game.backing = game.backings[round];
-    game.vocal = game.vocals[round];
-    game.next_round[count] = round + 1;
-    game.playable_round[count] = 0;
-    schedule_section(0, 0, 0);
-    game.phase = LESSON;
+    memset(game.tried_rounds, 0, sizeof(game.tried_rounds));
+    game.tried_rounds[round] = 1;
+    return NULL;
+}
+
+static const char* change_lesson(void)
+{
+    int count = joined_players();
+    int round = different_round_for_players(count);
+    if (round < 0 || !start_lesson(round, count))
+        return "{\"result\":\"no_alternative\"}";
+
+    if (game.tried_rounds[round])
+        memset(game.tried_rounds, 0, sizeof(game.tried_rounds));
+    game.tried_rounds[round] = 1;
     return NULL;
 }
 
@@ -1143,11 +1209,11 @@ static const char* test_snapshot(void)
 {
     static char snapshot[512 + ANIMAL_TALK_MAX_PLAYERS * 36 + ANIMAL_TALK_MAX_NOTES * 96];
     int used = snprintf(snapshot, sizeof(snapshot),
-                        "{\"result\":\"ok\",\"phase\":\"%s\",\"round\":%d,\"attempt\":\"%llu\","
+                        "{\"result\":\"ok\",\"phase\":\"%s\",\"round\":%d,\"difficulty\":%d,\"attempt\":\"%llu\","
                         "\"audible\":%llu,\"submitted\":%llu,\"backing_start\":%llu,\"section_end\":%llu,"
                         "\"tolerance\":%llu,\"pending_notes\":%d,"
                         "\"first_tap_phase\":\"%s\",\"first_tap_frame\":%llu,\"sessions\":[",
-                        phase_names[game.phase], game.round.number, (unsigned long long)game.round_id,
+                        phase_names[game.phase], game.round.number, game.round.difficulty, (unsigned long long)game.round_id,
                         (unsigned long long)SoundPlayer_audible_frame(), (unsigned long long)SoundPlayer_next_frame(),
                         (unsigned long long)game.backing_start, (unsigned long long)game.section_end,
                         (unsigned long long)game.round.tolerance_frames, AnimalTalkTest_pending_notes(),
@@ -1322,6 +1388,12 @@ static const char* handle_request(char* request, char* response, size_t size)
         }
         else if (!strcmp(request, "play"))
             start_response();
+        else if (!strcmp(request, "different_lesson"))
+        {
+            const char* error = change_lesson();
+            if (error)
+                return error;
+        }
         else if (!strcmp(request, "cancel"))
             end_lesson();
         else
@@ -1633,7 +1705,7 @@ static void AnimalTalk_init(int n_leds, int time_speed, uint64_t now)
 #endif
         }
         game.progress = AnimalTalk_read_progress(game.progress_path, game.vocabulary_path,
-                                                 &game.vocabulary, time(NULL));
+                                                 &game.vocabulary, &game.rounds, time(NULL));
         game.vocabulary_revision = now;
         game.ready = SoundPlayer_init(device && *device ? device : NULL, now, SCHEDULED_BUFFER_MS);
         if (game.ready && game.intro_sound && !game.progress.intro_played)

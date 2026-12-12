@@ -19,8 +19,8 @@ import wave
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 RATE = 44100
-ROUND = """[animal_talk]
-round = 1
+ROUND_HEADER = """[animal_talk]
+round = {preferred}
 
 [instrument]
 attack_ms = 8
@@ -33,22 +33,27 @@ gain_percent = 75
 G5 = g.wav
 C5 = c.wav
 E5 = e.wav
+"""
 
-[round.1]
+ROUND = """
+[round.{number}]
 backing = backing.wav
 vocal = vocal.wav
 start_ms = 0
 end_ms = 760
 bpm = {tempo}
 beats_per_bar = 3
-tolerance_ms = 100
-note = C5, 0, 60
-note = E5, 120, 60
-note = G5, 240, 60
-note = C5, 360, 60
-note = E5, 480, 60
-note = G5, 600, 60
+tolerance_ms = {tolerance}
 """
+
+PERFORMANCE_PITCHES = ("C5", "E5", "G5", "C5", "E5", "G5")
+SELECTION_ROUNDS = (
+    (90, 5, 85, ("C5", "E5", "C5", "E5")),
+    (6, 1, 100, ("C5", "D5", "E5", "F5", "G5")),
+    (20, 1, 100, PERFORMANCE_PITCHES),
+    (10, None, 70, ("C5", "E5", "E5", "C5")),
+    (30, 2, 85, ("E5", "G5", "E5", "G5")),
+)
 
 VOCABULARY = """[display]
 block_length = 4
@@ -88,14 +93,34 @@ def write_wave(path, ms, left=0, right=0, frequency=0):
         file.writeframes(samples.tobytes())
 
 
-def create_fixtures(work, tempo):
+def create_fixtures(work, tempo, fixture):
     folder = work / "sound" / "animal_talk"
     folder.mkdir(parents=True)
-    (work / "rounds.ini").write_text(ROUND.format(tempo=tempo), encoding="utf-8")
-    (work / "vocabulary.ini").write_text(VOCABULARY, encoding="utf-8")
+    rounds = ROUND_HEADER.format(preferred=90 if fixture == "selection" else 1)
+    entries = ((1, None, 100, PERFORMANCE_PITCHES),)
+    vocabulary = VOCABULARY
+    pitches = [("c", 523), ("e", 659), ("g", 784)]
+    if fixture == "selection":
+        rounds += "D5 = d.wav\nF5 = f.wav\n"
+        entries = SELECTION_ROUNDS
+        vocabulary = vocabulary.replace("[vocabulary]", "BLUE = 0x000042\nGREEN = 0x004200\n\n[vocabulary]")
+        vocabulary = vocabulary.replace("[clues]", """word = SKY, gloss.wav, BLUE, BLUE, Sky
+word = LEAF, gloss.wav, GREEN, GREEN, Leaf
+word = SEA, gloss.wav, BLUE, GREEN, Sea
+word = ROCK, gloss.wav, RED, BLUE, Rock
+
+[clues]""").replace("words = HOME", "words = HOME SKY LEAF SEA ROCK")
+        pitches.extend([("d", 587), ("f", 698)])
+    for number, difficulty, tolerance, notes in entries:
+        rounds += ROUND.format(number=number, tempo=tempo, tolerance=tolerance)
+        if difficulty is not None:
+            rounds += f"difficulty = {difficulty}\n"
+        rounds += "".join(f"note = {pitch}, {i * 120}, 60\n" for i, pitch in enumerate(notes))
+    (work / "rounds.ini").write_text(rounds, encoding="utf-8")
+    (work / "vocabulary.ini").write_text(vocabulary, encoding="utf-8")
     # Only the metronome uses the left channel. Measure it in captured PCM.
     write_wave(folder / "tick.wav", 35, left=12000)
-    for name, frequency in (("c", 523), ("e", 659), ("g", 784)):
+    for name, frequency in pitches:
         write_wave(work / (name + ".wav"), 1100, right=3500, frequency=frequency)
     write_wave(work / "backing.wav", 760, right=750, frequency=131)
     write_wave(work / "vocal.wav", 760, right=1000, frequency=262)
@@ -136,6 +161,7 @@ def main():
     parser.add_argument("--update-ms", type=int, default=5)
     parser.add_argument("--speed", type=int, default=1)
     parser.add_argument("--tempo", type=int, default=600, help="fixture count-in BPM (60–600)")
+    parser.add_argument("--fixture", choices=("performance", "selection"), default="performance")
     parser.add_argument("--stall-every", type=int, default=0, help="delay every N controller updates")
     parser.add_argument("--stall-ms", type=int, default=0)
     args = parser.parse_args()
@@ -150,7 +176,7 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True)
     fixtures = output / "fixtures"
-    create_fixtures(fixtures, args.tempo)
+    create_fixtures(fixtures, args.tempo, args.fixture)
     executable = output / "controller"
     build(executable, args.audio == "simulated")
     sys.path.insert(0, str(web))
@@ -173,7 +199,7 @@ def main():
             if self.path == "/__animal_talk_test__/snapshot":
                 animal_talk._reply_result(self, animal_talk._controller_request("test_snapshot"))
             elif self.path == "/__animal_talk_test__/settings":
-                animal_talk._reply_result(self, {"result": "ok", "rate": RATE, "speed": args.speed})
+                animal_talk._reply_result(self, {"result": "ok", "rate": RATE, "speed": args.speed, "fixture": args.fixture})
             else:
                 super().do_GET()
 
@@ -204,7 +230,7 @@ def main():
                 raise RuntimeError(f"controller unavailable, see {output / 'controller.log'}")
             (output / "settings.json").write_text(json.dumps({
                 "audio": args.audio, "pcm": args.pcm, "rate": RATE, "speed": args.speed,
-                "update_ms": args.update_ms, "tempo": args.tempo,
+                "update_ms": args.update_ms, "tempo": args.tempo, "fixture": args.fixture,
                 "stall_every": args.stall_every, "stall_ms": args.stall_ms,
             }), encoding="utf-8")
             print(f"READY http://127.0.0.1:{args.port}", flush=True)

@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.37 — performance feedback
+**Version:** 0.38 — lesson difficulty and selection
 
 **Date:** 2026-12-12
 
@@ -301,19 +301,25 @@ Rounds 1 and 2 use the first and second bars of the same WAV. The round report's
 
 Each round requires `beats_per_bar`, the number of count-in clicks from 1 to 16. Use 3 for 3/4. The clicks are spaced by `bpm`, measured in clicks per minute. For a 6/8 tune counted in two, use 2 and give the BPM in dotted-quarter pulses.
 
+Each round can declare an integer `difficulty` from 1 (easiest) to 5 (hardest). Omitted values default to 1. Older files may still contain `round` in `[animal_talk]`, which no longer controls selection.
+
 ### M3 — Language and integrated activity
 
 Implement Showing, Teaching, shared vocabulary, word reveal, and the private configuration boundary. Test with a dummy clue. Verify no premature reveal, no duplicate learned word, no lost shared state during ordinary reconnection, no overlapping incompatible tree activities, and no answer checker or automatic clue translation. Test the real palette/sign readability and phrase grouping on the tree. Decide persistence and reset behavior before deployment.
 
 #### M3 implementation
 
-**Show** plays a clue once, silently. Any joined player with a clue can request their own when idle. **Teach** starts a music lesson. While the lesson is waiting, any joined player can play the demonstration, start an attempt, retry after a miss, or end the lesson. The first valid playback request starts the action and concurrent requests get a busy response. The controller tries the starting round named under `[animal_talk]` and cycles through the rounds in file order for each group size. It skips any round that cannot give everyone a turn with the available colours and at most two pads per person. Teach is unavailable when no round fits.
+**Show** plays a clue once, silently. Any joined player with a clue can request their own when idle. **Teach** starts a music lesson. While the lesson is waiting, any joined player can play the demonstration, start an attempt, retry after a miss, change lessons, or end the lesson. The first valid playback request starts the action and concurrent requests get a busy response. The controller skips rounds that cannot give everyone a turn with the available colours and at most two pads per person. Teach is unavailable when no round fits.
+
+Teach chooses the easiest compatible round that the group has yet to complete, using file order to break ties. Once the group has completed every compatible round, Teach can repeat rounds in the same difficulty order. Failures do not advance progression. Completed round IDs are saved with the shared vocabulary and have the same expiry and reset behaviour.
+
+**Different lesson** is available between attempts when another round fits the joined players. It prefers rounds at or below the current difficulty among the alternatives the group has yet to try in that lesson session. Once it has exhausted the alternatives, the group can cycle through them again. Switching clears the previous attempt's report, assigns new pads to everyone currently joined, and restores the new round's configured tolerance. The group's vocabulary is preserved, and a word is revealed only through the usual success flow.
 
 Teach assigns pads when the lesson starts. With fewer pitches than players, it shares the most frequent pitches first and tries alternating their occurrences. It tries other ways to distribute the occurrences or other shared pitches if necessary. With more pitches than players, some players get two pads side by side. Teach shuffles the players and palette colours when applying a valid assignment. The phone labels distinct pitches from lowest to highest, starting at 1. Pads that share a pitch keep the same number and their assigned colours. Standard note names determine pitch order. Custom labels follow in declaration order. The tree shows the sounding pad's colour during the demonstration, and the phone highlights that pad. Demonstration and response retries keep the assignment and numbering. A player joining during a lesson can take part in the next one.
 
 The provisional success rule requires a match for every expected note within the configured timing window. Extra taps are reported in the browser console. On success the tree draws one unlearned word, displays its sign, plays its Czech WAV, and displays the sign again. All joined phones can open **Vocabulary** to see the learned signs and glosses. When the tree is idle, each learned entry can display its sign silently for the configured sign duration. Learned words survive phone reconnection, source changes, and controller restarts. Progress expires 60 minutes after the last accepted game interaction. Background status checks do not extend the session. Returning to Animal Talk opens the lobby with any saved words. After every word has been learned, Show and Vocabulary remain available.
 
-Each completed failed attempt increases the lesson's current timing tolerance by 2.5%, rounded to an audio frame. Growth stops at the excerpt length, which already covers every possible offset during a response. Replaying the demonstration keeps the widened tolerance. A new Teach lesson starts from its round's configured `tolerance_ms`. The round report logs the tolerance used to score that attempt.
+Each completed failed attempt increases the lesson's current timing tolerance by 2.5%, rounded to an audio frame. Growth stops at the excerpt length, which already covers every possible offset during a response. Replaying the demonstration and retrying the lesson keep the widened tolerance. The round report logs the tolerance used to score that attempt.
 
 After an unsuccessful attempt, each participating phone shows the collective performance as two rows, **Expected** and **Played**. The controller supplies the authored onset frames, actual tap frames, assigned players and colours, and existing match results. Both rows share a continuous axis relative to the start of the backing. **Played** keeps every accepted tap, including unmatched taps and any accepted onsets outside the score's range, in arrival order. The phone outlines the owner's notes in both rows and shows the group and personal matched counts.
 
@@ -466,3 +472,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.35 | 2026-12-08 | Increased the timing tolerance by 2.5% after each failed attempt and restored the configured tolerance at the start of each new lesson. |
 | 0.36 | 2026-12-11 | Pushed game updates to phones, retried actions safely, accepted early matching taps, and increased the queue headroom for scheduled metronome playback. |
 | 0.37 | 2026-12-12 | Added numbered pads and shared performance timelines with personal highlighting after failed attempts. |
+| 0.38 | 2026-12-12 | Added round difficulty, shared completion tracking and a Different lesson action. |

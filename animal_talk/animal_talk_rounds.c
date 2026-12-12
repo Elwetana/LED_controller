@@ -22,7 +22,7 @@ struct RoundEntry
 struct RoundReader
 {
     struct AnimalTalkRounds* rounds;
-    int active;
+    int legacy_round;
     int count;
     int attack_ms;
     int decay_ms;
@@ -142,12 +142,9 @@ static int read_config(void* user, const char* section, const char* name, const 
         return read_pitch_wav(reader->rounds, name, value);
     if (!strcmp(section, "animal_talk"))
     {
-        int selected;
-        if (strcmp(name, "round") || reader->active ||
-            !read_integer(value, 1, INT_MAX, &selected))
-            return 0;
-        reader->active = selected;
-        return 1;
+        /* Older configs set a preferred round. Selection now uses difficulty and file order. */
+        return !strcmp(name, "round") && !reader->legacy_round &&
+               read_integer(value, 1, INT_MAX, &reader->legacy_round);
     }
 
     if (strncmp(section, "round.", 6))
@@ -170,6 +167,9 @@ static int read_config(void* user, const char* section, const char* name, const 
         return entry->end_ms < 0 && read_integer(value, 0, INT_MAX, &entry->end_ms);
     if (!strcmp(name, "tolerance_ms"))
         return entry->tolerance_ms < 0 && read_integer(value, 0, INT_MAX, &entry->tolerance_ms);
+    if (!strcmp(name, "difficulty"))
+        return !round->difficulty &&
+               read_integer(value, ANIMAL_TALK_MIN_DIFFICULTY, ANIMAL_TALK_MAX_DIFFICULTY, &round->difficulty);
     if (!strcmp(name, "backing"))
         return read_wav_path(round->backing, sizeof(round->backing), value);
     if (!strcmp(name, "vocal"))
@@ -208,6 +208,8 @@ static int validate_round(struct RoundEntry* entry)
         return 0;
     }
 
+    if (!round->difficulty)
+        round->difficulty = ANIMAL_TALK_MIN_DIFFICULTY;
     round->start_frame = ms_to_frames(entry->start_ms);
     round->end_frame = ms_to_frames(entry->end_ms);
     round->tolerance_frames = ms_to_frames(entry->tolerance_ms);
@@ -305,7 +307,6 @@ int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRounds* rounds)
         }
     }
 
-    rounds->preferred = -1;
     for (int i = 0; i < reader->count; ++i)
     {
         struct RoundEntry* entry = &reader->entries[i];
@@ -327,12 +328,10 @@ int AnimalTalk_load_rounds(const char* path, struct AnimalTalkRounds* rounds)
             return 0;
         }
         rounds->entries[i] = entry->round;
-        if (entry->round.number == reader->active || (!reader->active && i == 0))
-            rounds->preferred = i;
     }
     rounds->count = reader->count;
-    if (rounds->preferred < 0)
-        fprintf(stderr, "Animal Talk config: no playable definition for round %d\n", reader->active);
+    if (!rounds->count)
+        fprintf(stderr, "Animal Talk config: no round definitions\n");
     free(reader);
-    return rounds->preferred >= 0;
+    return rounds->count > 0;
 }

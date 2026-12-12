@@ -37,6 +37,17 @@ python3 analyze.py results/baseline
 
 The server binds to loopback and has its own ZeroMQ command and update endpoints. Its snapshot route and controller command exist only in the isolated test runner and test build. To run Chromium on a different machine, forward the port over SSH (for example `ssh -N -L 8765:127.0.0.1:8765 pi@HOST`) and pass `--url http://127.0.0.1:8765`. For an existing supported Chromium installation, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE`. Set `PLAYWRIGHT_MODULE` to an existing Playwright installation if needed.
 
+## Lesson selection
+
+Start the server with the multi-round selection fixture, then run the selection cases in a second terminal.
+
+```sh
+python3 server.py --web /path/to/LED_programs --output results/selection --fixture selection --tempo 120
+node browser.mjs --only selection --output results/selection/browser-results.json
+```
+
+The fixture covers difficulty defaults and tie-breaking, skipping incompatible rounds, progression after success, and replay after all compatible rounds have been completed. The browser cases also check that retries keep the pads and adaptive tolerance, changing lessons resets the tolerance without revealing a word, and the button is unavailable during playback or when no alternative fits.
+
 ## Faults and audio diagnostics
 
 The play group checks perfect performances with two through six clients and checks that every joined player has an assigned, visible pad. The boundary cases isolate the first note and verify the actual arrival phase and frame are within tolerance. The group also submits an extra tap alongside a scored tap and another 8 ms later. A custom performance uses zero-based score-event and browser indices, one default timing error in milliseconds, and optional per-event overrides. Extra taps with the same `atMs` are dispatched together through their pads.

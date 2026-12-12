@@ -11,7 +11,9 @@ enum
     ANIMAL_TALK_MAX_PITCHES = 64,
     ANIMAL_TALK_PITCH_NAME_SIZE = 24,
     ANIMAL_TALK_MAX_ROUNDS = 32,
-    ANIMAL_TALK_MAX_BEATS_PER_BAR = 16
+    ANIMAL_TALK_MAX_BEATS_PER_BAR = 16,
+    ANIMAL_TALK_MIN_DIFFICULTY = 1,
+    ANIMAL_TALK_MAX_DIFFICULTY = 5
 };
 
 struct AnimalTalkPitch
@@ -30,6 +32,7 @@ struct AnimalTalkNote
 struct AnimalTalkRound
 {
     int number;
+    int difficulty;
     char backing[160];
     char vocal[160];
     uint64_t start_frame;
@@ -44,7 +47,6 @@ struct AnimalTalkRound
 struct AnimalTalkRounds
 {
     int count;
-    int preferred;
     int pitch_count;
     struct SoundPlayerEnvelope envelope;
     struct AnimalTalkPitch pitches[ANIMAL_TALK_MAX_PITCHES];

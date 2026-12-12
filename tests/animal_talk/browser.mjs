@@ -16,7 +16,8 @@ const {values: options} = parseArgs({options: {
 }});
 const base = new URL(options.url);
 const plan = JSON.parse(options.plan);
-assert.ok(["all", "play", "feedback", "network", "endurance", "traffic", "admin"].includes(options.only), "Unknown test group");
+assert.ok(["all", "play", "feedback", "network", "endurance", "traffic", "admin", "selection"].includes(options.only),
+          "Unknown test group");
 assert.ok(Number.isInteger(Number(options.repeats)) && Number(options.repeats) > 0, "Invalid repeat count");
 assert.ok(Number.isInteger(Number(options.traffic)) && Number(options.traffic) >= 0, "Invalid traffic count");
 assert.ok(Number.isInteger(Number(options["offline-ms"])) && Number(options["offline-ms"]) > 0, "Invalid offline duration");
@@ -48,6 +49,8 @@ const phase = name => until(name, async () => {
 
 const settings = await (await fetch(new URL("/__animal_talk_test__/settings", base))).json();
 assert.equal(settings.result, "ok", "Start the test-only server first");
+assert.equal(settings.fixture === "selection", options.only === "selection",
+             "Use server.py --fixture selection with browser.mjs --only selection");
 results.settings = settings;
 const framesPerMs = settings.rate * settings.speed / 1000;
 const browser = await chromium.launch({executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined});
@@ -539,6 +542,115 @@ async function superTap(attemptPhase) {
     }
 }
 
+function checkSelection(state, round, difficulty, toleranceMs) {
+    assert.deepEqual([state.round, state.difficulty, state.tolerance],
+                     [round, difficulty, Math.round(toleranceMs * settings.rate / 1000)]);
+}
+
+function padAssignments(state) {
+    return state.events.map(({player, pad}) => [player, pad]);
+}
+
+async function differentLesson(round, difficulty, tolerance) {
+    await click("#different-lesson");
+    const changed = await until("different lesson " + round, async () => {
+        const state = await snapshot();
+        return state.round === round && state.phase === "lesson" && state;
+    });
+    checkSelection(changed, round, difficulty, tolerance);
+    for (const {page} of players) await page.locator("#performance-feedback").waitFor({state: "hidden"});
+    assert.equal((await report()).result, "pending");
+    return changed;
+}
+
+async function learnedWords() {
+    const {page, session} = players[0];
+    const response = await page.request.post(new URL("/animal_talk/vocabulary", base).href, {data: session});
+    const vocabulary = await response.json();
+    assert.equal(vocabulary.result, "ok");
+    return vocabulary.words.map(word => word.id).sort();
+}
+
+async function skipAndRetryLessons() {
+    const initial = await teach(2);
+    checkSelection(initial, 20, 1, 100);
+    await click("#play");
+    const first = await phase("count_in");
+    for (const {page} of players) await page.locator("#different-lesson").waitFor({state: "hidden"});
+    const {page, session} = players[0];
+    const denied = await page.request.post(new URL("/animal_talk/different_lesson", base).href, {data: session});
+    assert.equal(denied.status(), 409);
+
+    await phase("result");
+    assert.equal((await completedReport(first.attempt)).score.success, false);
+    const failed = await snapshot();
+    assert.ok(failed.tolerance > initial.tolerance);
+    await click("#play");
+    const retry = await phase("count_in");
+    assert.equal(retry.round, initial.round);
+    assert.equal(retry.tolerance, failed.tolerance);
+    assert.deepEqual(padAssignments(retry), padAssignments(initial));
+    await phase("result");
+
+    await click("#cancel");
+    await phase("lobby");
+    await click("#teach");
+    checkSelection(await phase("lesson"), 20, 1, 100);
+    await click("#play");
+    await phase("result");
+    for (const {page} of players) await page.locator("#performance-feedback").waitFor();
+
+    await differentLesson(10, 1, 70);
+    for (const {page} of players) {
+        await page.locator("#pads button:nth-child(2)").waitFor({state: "hidden"});
+        assert.equal(await page.locator("#pads button:visible").count(), 1);
+    }
+    await differentLesson(30, 2, 85);
+    await differentLesson(90, 5, 85);
+    await differentLesson(20, 1, 100);
+    await until("a split pad after changing lessons in the waiting phase", async () => {
+        const secondPads = await Promise.all(players.map(({page}) => page.locator("#pads button:nth-child(2)").isVisible()));
+        return secondPads.filter(Boolean).length === 1;
+    });
+    assert.deepEqual(await learnedWords(), []);
+    return {selected: [20, 10, 30, 90, 20], retryTolerance: retry.tolerance};
+}
+
+async function difficultyProgression() {
+    let active = await teach(2);
+    const progression = [[20, 1, 100], [10, 1, 70], [30, 2, 85], [90, 5, 85]];
+    for (const [index, round] of progression.entries()) {
+        checkSelection(active, ...round);
+        await click("#play");
+        const attempt = await phase("count_in");
+        const override = await fetch(new URL("/animal_talk/admin/super_tap", base), {method: "POST"});
+        assert.equal((await override.json()).result, "ok");
+        const completed = await completedReport(attempt.attempt);
+        assert.equal(completed.config_round, round[0]);
+        assert.equal(completed.score.success, true);
+        await phase("lobby");
+        assert.equal((await learnedWords()).length, index + 1);
+        await click("#teach");
+        active = await phase("lesson");
+    }
+
+    checkSelection(active, 20, 1, 100);
+    const before = await learnedWords();
+    await differentLesson(10, 1, 70);
+    assert.deepEqual(await learnedWords(), before);
+    return {completed: progression.map(round => round[0]), repeated: active.round, preservedWords: before.length};
+}
+
+async function noDifferentLesson() {
+    checkSelection(await teach(6), 20, 1, 100);
+    const {page, session} = players[0];
+    assert.equal(await page.locator("#different-lesson").isDisabled(), true);
+    const response = await page.request.post(new URL("/animal_talk/different_lesson", base).href, {data: session});
+    assert.equal(response.status(), 409);
+    assert.equal((await response.json()).result, "no_alternative");
+    return {players: 6, compatibleRounds: 1};
+}
+
 try {
     if (["all", "play"].includes(options.only)) {
         for (let count = 2; count <= 6; ++count)
@@ -576,6 +688,11 @@ try {
     if (["all", "admin"].includes(options.only)) {
         await runCase("Super tap during the count-in", () => superTap("count_in"));
         await runCase("Super tap during the response", () => superTap("response"));
+    }
+    if (options.only === "selection") {
+        await runCase("failed retries and cycling through different lessons", skipAndRetryLessons);
+        await runCase("round difficulty progression and repetitions", difficultyProgression);
+        await runCase("different lesson requires a compatible alternative", noDifferentLesson);
     }
     if (["all", "endurance"].includes(options.only))
         await runCase("repeated demonstration and response", endurance);
