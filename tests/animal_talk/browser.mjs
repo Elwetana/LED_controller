@@ -16,7 +16,7 @@ const {values: options} = parseArgs({options: {
 }});
 const base = new URL(options.url);
 const plan = JSON.parse(options.plan);
-assert.ok(["all", "play", "feedback", "network", "endurance", "traffic", "admin", "selection"].includes(options.only),
+assert.ok(["all", "play", "feedback", "network", "endurance", "traffic", "admin", "selection", "entish"].includes(options.only),
           "Unknown test group");
 assert.ok(Number.isInteger(Number(options.repeats)) && Number(options.repeats) > 0, "Invalid repeat count");
 assert.ok(Number.isInteger(Number(options.traffic)) && Number(options.traffic) >= 0, "Invalid traffic count");
@@ -49,8 +49,8 @@ const phase = name => until(name, async () => {
 
 const settings = await (await fetch(new URL("/__animal_talk_test__/settings", base))).json();
 assert.equal(settings.result, "ok", "Start the test-only server first");
-assert.equal(settings.fixture === "selection", options.only === "selection",
-             "Use server.py --fixture selection with browser.mjs --only selection");
+const fixture = ["selection", "entish"].includes(options.only) ? options.only : "performance";
+assert.equal(settings.fixture ?? "performance", fixture, `This browser test group needs server.py --fixture ${fixture}`);
 results.settings = settings;
 const framesPerMs = settings.rate * settings.speed / 1000;
 const browser = await chromium.launch({executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined});
@@ -71,14 +71,19 @@ async function cleanup() {
     assert.equal((await response.json()).result, "ok");
 }
 
-async function join(count) {
+async function join(count, clueAnswer) {
     await cleanup();
     for (let i = 0; i < count; ++i) {
         const context = await browser.newContext();
         const page = await context.newPage();
         page.setDefaultTimeout(5000);
         await page.goto(new URL("/animal_talk.html", base).href);
-        await page.locator("#join-helper").click();
+        if (i === 0 && clueAnswer) {
+            await page.locator("#clue-answer").fill(clueAnswer);
+            await page.locator("#join-form button[type=submit]").click();
+        } else {
+            await page.locator("#join-helper").click();
+        }
         await page.locator("#teach").waitFor();
         const session = await page.evaluate(() => sessionStorage.getItem("animal_talk-player"));
         players.push({context, page, session});
@@ -669,6 +674,32 @@ async function noDifferentLesson() {
     return {players: 6, compatibleRounds: 1};
 }
 
+async function entishSpeech() {
+    await join(2, "test");
+    assert.deepEqual(await learnedWords(), []);
+    await click("#show");
+    await phase("showing");
+    await phase("lobby");
+
+    await click("#teach");
+    await phase("lesson");
+    await click("#play");
+    await phase("count_in");
+    const override = await fetch(new URL("/animal_talk/admin/super_tap", base), {method: "POST"});
+    assert.equal((await override.json()).result, "ok");
+    await phase("reveal");
+    assert.deepEqual(await learnedWords(), []);
+    await phase("lobby");
+    const [word] = await learnedWords();
+    assert.ok(["HOME", "WATER"].includes(word));
+
+    await click("#show");
+    await phase("showing");
+    await phase("lobby");
+    assert.deepEqual(await learnedWords(), [word]);
+    return {learned: word};
+}
+
 try {
     if (["all", "play"].includes(options.only)) {
         for (let count = 2; count <= 6; ++count)
@@ -711,6 +742,9 @@ try {
         await runCase("failed retries and cycling through different lessons", skipAndRetryLessons);
         await runCase("round difficulty progression and repetitions", difficultyProgression);
         await runCase("different lesson requires a compatible alternative", noDifferentLesson);
+    }
+    if (options.only === "entish") {
+        await runCase("show the same clue before and after learning a word with the Entish ceremony", entishSpeech);
     }
     if (["all", "endurance"].includes(options.only))
         await runCase("repeated demonstration and response", endurance);

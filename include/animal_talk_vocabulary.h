@@ -32,6 +32,7 @@ struct AnimalTalkWord
     char name[24];
     char gloss[48];
     char wav[160];
+    char entish_wav[160];
     int colours[2];
     int learned;
     int teachable;

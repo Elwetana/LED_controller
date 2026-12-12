@@ -30,9 +30,8 @@
 
 enum
 {
-    REVEAL_CUE_COUNT = 2,
-    MAX_EFFECT_CUES = (int)ANIMAL_TALK_MAX_BEATS_PER_BAR > REVEAL_CUE_COUNT ?
-                      ANIMAL_TALK_MAX_BEATS_PER_BAR : REVEAL_CUE_COUNT,
+    MAX_EFFECT_CUES = (int)ANIMAL_TALK_MAX_SIGNS > (int)ANIMAL_TALK_MAX_BEATS_PER_BAR ?
+                      ANIMAL_TALK_MAX_SIGNS : ANIMAL_TALK_MAX_BEATS_PER_BAR,
     FEEDBACK_DELAY_MS = 500,
     RETRY_TOLERANCE_DIVISOR = 40, /* A 2.5% increase. */
     PLAYER_COUNT = ANIMAL_TALK_MAX_PLAYERS,
@@ -103,6 +102,7 @@ static struct
     int tried_rounds[ANIMAL_TALK_MAX_ROUNDS];
     struct AnimalTalkVocabulary vocabulary;
     SoundClip* glosses[ANIMAL_TALK_MAX_WORDS];
+    SoundClip* pronunciations[ANIMAL_TALK_MAX_WORDS];
     struct AnimalTalkProgress progress;
     const char* progress_path;
     const char* vocabulary_path;
@@ -116,6 +116,11 @@ static struct
     uint64_t random;
     const struct AnimalTalkClue* showing_clue;
     int clue_position;
+    struct
+    {
+        uint64_t start;
+        uint64_t end;
+    } clue_times[ANIMAL_TALK_MAX_SIGNS];
     int sign_word;
     uint64_t sign_start;
     uint64_t sign_end;
@@ -424,16 +429,6 @@ static int trigger_note(int pitch, unsigned int tag, uint64_t start, uint64_t en
     return 0;
 }
 
-static void start_show(const struct AnimalTalkClue* clue)
-{
-    schedule_section(0, 0, 0, 100);
-    game.phase = SHOWING;
-    game.showing_clue = clue;
-    game.clue_position = 0;
-    game.sign_start = SoundPlayer_next_frame();
-    game.sign_end = game.sign_start + display_frames(game.vocabulary.sign_ms);
-}
-
 static int random_below(int count)
 {
     uint64_t options = (uint64_t)count;
@@ -485,6 +480,39 @@ static uint64_t add_effect(int cue, SoundClip* clip, uint64_t start)
     return start + SoundPlayer_clip_frames(clip);
 }
 
+static void start_show(const struct AnimalTalkClue* clue)
+{
+    uint64_t minimum_duration = display_frames(game.vocabulary.sign_ms);
+    uint64_t end = SoundPlayer_next_frame();
+    int cue_count = 0;
+    // Schedule the whole clue before any of its audio reaches the output queue.
+    for (int i = 0; i < clue->sign_count; ++i)
+    {
+        const struct AnimalTalkClueSign* sign = &clue->signs[i];
+        uint64_t start = end;
+        if (i)
+            start += display_frames(sign->part_start ? game.vocabulary.part_gap_ms : game.vocabulary.word_gap_ms);
+        SoundClip* pronunciation = sign->sign < ANIMAL_TALK_MAX_WORDS ? game.pronunciations[sign->sign] : NULL;
+        uint64_t speech_end = pronunciation ? add_effect(cue_count++, pronunciation, start) : start;
+        end = start + minimum_duration;
+        if (speech_end > end)
+            end = speech_end;
+        game.clue_times[i].start = start;
+        game.clue_times[i].end = end;
+#ifdef ANIMAL_TALK_TEST
+        AnimalTalkTest_trace("clue_sign", "\"index\":%d,\"sign\":%d,\"start\":%llu,\"speech_end\":%llu,\"end\":%llu",
+                             i, sign->sign, (unsigned long long)start, (unsigned long long)speech_end,
+                             (unsigned long long)end);
+#endif
+    }
+    schedule_section(cue_count, 0, 0, 100);
+    if (cue_count)
+        SoundPlayer_buffer_through(end);
+    game.phase = SHOWING;
+    game.showing_clue = clue;
+    game.clue_position = 0;
+}
+
 static void start_intro(void)
 {
     schedule_section(0, 0, 0, 100);
@@ -526,16 +554,21 @@ static void start_reveal(uint64_t after_frame)
     if (game.reveal_announcement)
         announcement_end = add_effect(cue_count++, game.reveal_announcement, announcement_start);
     game.sign_start = announcement_end + display_frames(reveal->sign_wait_ms);
-    game.reveal_wave_start = add_effect(cue_count++, game.glosses[word], game.sign_start);
+    SoundClip* pronunciation = game.pronunciations[word];
+    uint64_t gloss_start = pronunciation ? add_effect(cue_count++, pronunciation, game.sign_start) : game.sign_start;
+    game.reveal_wave_start = add_effect(cue_count++, game.glosses[word], gloss_start);
     game.reveal_fade_start = game.reveal_wave_start + display_frames(reveal->wave_ms);
     game.sign_end = game.reveal_fade_start + display_frames(reveal->fade_ms);
     SoundPlayer_schedule(SOUND_EFFECT, game.cues, cue_count);
+    if (pronunciation)
+        SoundPlayer_buffer_through(game.reveal_wave_start);
     record_activity(0);
 #ifdef ANIMAL_TALK_TEST
     AnimalTalkTest_trace("word_reveal", "\"after\":%llu,\"announcement\":%llu,\"announcement_end\":%llu,"
-                         "\"sign\":%llu,\"wave\":%llu,\"fade\":%llu,\"end\":%llu",
+                         "\"word\":%d,\"sign\":%llu,\"gloss\":%llu,\"wave\":%llu,\"fade\":%llu,\"end\":%llu",
                          (unsigned long long)after_frame, (unsigned long long)announcement_start,
-                         (unsigned long long)announcement_end, (unsigned long long)game.sign_start,
+                         (unsigned long long)announcement_end, word, (unsigned long long)game.sign_start,
+                         (unsigned long long)gloss_start,
                          (unsigned long long)game.reveal_wave_start, (unsigned long long)game.reveal_fade_start,
                          (unsigned long long)game.sign_end);
 #endif
@@ -580,20 +613,15 @@ static int displayed_sign(uint64_t audible)
     }
     else if (game.phase == SHOWING)
     {
-        uint64_t duration = display_frames(game.vocabulary.sign_ms);
-        while (audible >= game.sign_end)
+        while (audible >= game.clue_times[game.clue_position].end)
         {
             if (++game.clue_position == game.showing_clue->sign_count)
             {
                 game.phase = LOBBY;
                 return -1;
             }
-            const struct AnimalTalkClueSign* next = &game.showing_clue->signs[game.clue_position];
-            int gap = next->part_start ? game.vocabulary.part_gap_ms : game.vocabulary.word_gap_ms;
-            game.sign_start = game.sign_end + display_frames(gap);
-            game.sign_end = game.sign_start + duration;
         }
-        if (audible >= game.sign_start)
+        if (audible >= game.clue_times[game.clue_position].start)
             return game.showing_clue->signs[game.clue_position].sign;
     }
     return -1;
@@ -1692,9 +1720,16 @@ static int load_assets(void)
     {
         if (!game.vocabulary.words[i].teachable)
             continue;
-        game.glosses[i] = SoundPlayer_load_clip(game.vocabulary.words[i].wav);
+        const struct AnimalTalkWord* word = &game.vocabulary.words[i];
+        game.glosses[i] = SoundPlayer_load_clip(word->wav);
         if (!game.glosses[i])
             return 0;
+        if (word->entish_wav[0])
+        {
+            game.pronunciations[i] = SoundPlayer_load_clip(word->entish_wav);
+            if (!game.pronunciations[i])
+                return 0;
+        }
     }
     for (int index = 0; index < game.rounds.count; ++index)
     {

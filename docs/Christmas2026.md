@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.40 — word revelation ceremony
+**Version:** 0.41 — Entish speech
 
 **Date:** 2026-12-12
 
@@ -42,7 +42,7 @@ The group learns words by successfully reproducing short musical phrases. Each s
 | Action | Tree / audio response | Phone behavior |
 |---|---|---|
 | Join | No interruption to current activity | Identify player and show assigned musical colour/pitch when available |
-| Showing | Transmit the entire clue as a sequence of visual word signs, with no spoken translation | Request display; consult vocabulary |
+| Show | Transmit the clue as visual word signs with optional Entish pronunciations | Request display and consult vocabulary |
 | Lesson | Demonstrate a musical phrase, accept a cooperative reply, evaluate it, and reveal one word on success | All participants contribute using their assigned controls |
 | Vocabulary | No change to tree by default | Display all words already learned by the group |
 
@@ -77,7 +77,7 @@ A mixed pair is displayed as alternating blocks along the LED chain, with both c
 
 **Agreed:** On successful performance, choose one previously unrevealed word, display its sign and speak its meaning. Add the sign and gloss to the vocabulary available to all clients. Use a distinct, calm presentation so the transition from music to language is apparent.
 
-The success cue and musical reward finish before the word ceremony starts. The tree waits 3 seconds, plays the prerecorded “And your word is…” announcement, then waits another 1.5 seconds. The sign appears as the tree starts speaking the recorded Czech gloss, and the word becomes available in the shared **Vocabulary**. When the gloss ends, two overlapping waves of brightness travel along the chain for 4 seconds. The alternating colour blocks stay in place. The tree holds the last wave pattern as it fades to darkness over 1 second. Switching sources during the ceremony saves the earned word.
+The success cue and musical reward finish before the word ceremony starts. The tree waits 3 seconds, plays the prerecorded “And your word is…” announcement, then waits another 1.5 seconds. The sign appears as its Entish pronunciation begins, and the word becomes available in the shared **Vocabulary**. The Czech gloss follows immediately with the same sign still visible. With Entish disabled, the gloss begins as the sign appears. When the gloss ends, two overlapping waves of brightness travel along the chain for 4 seconds. The alternating colour blocks stay in place. The tree holds the last wave pattern as it fades to darkness over 1 second. Switching sources during the ceremony saves the earned word.
 
 Set the announcement and timing in `[reveal]` in [vocabulary.ini](../animal_talk/vocabulary.ini). The WAV path is relative to that INI. With `wav` omitted, the ceremony uses the configured pauses and proceeds to the sign in silence. The WAV and the spoken gloss each play for their recorded length. Each timing setting accepts integers from 0 to 60000 milliseconds.
 
@@ -88,6 +88,16 @@ Set the announcement and timing in `[reveal]` in [vocabulary.ini](../animal_talk
 | `sign_wait_ms` | 1500 | Pause after the announcement and before the sign and gloss |
 | `wave_ms` | 4000 | Duration of the travelling brightness waves after the gloss |
 | `fade_ms` | 1000 | Duration of the final fade to darkness |
+
+#### Entish speech
+
+The optional `[entish]` section in [vocabulary.ini](../animal_talk/vocabulary.ini) sets a `directory` and maps the colour names in `[colours]` to syllable numbers from 1 to 6. The directory is relative to that INI. Map both colours of each vocabulary word. Grouping markers are silent and their colours need a mapping only when a word also uses them.
+
+The six syllables yield 21 unordered pairs. The controller sorts each word’s two numbers and plays `whale_<lower>_<higher>.wav` from the directory. For example, 5 and 2 use `whale_2_5.wav`, and a solid sign on syllable 2 uses `whale_2_2.wav`. Each recording is a single prepared WAV.
+
+During **Show**, each word’s sign and its pronunciation start together. The sign remains visible for the longer of `sign_ms` and the WAV’s duration. The existing within-clue and between-part gaps separate the signs. Show uses the same pronunciation for learned and unlearned words. The tree speaks Czech only during the ceremony. When `[entish]` is omitted, clues are silent and the ceremony proceeds directly to the Czech gloss.
+
+Deploy the whale recordings privately. Public redistribution requires confirming the applicable licences and satisfying their attribution requirements.
 
 ### 3.4 Vocabulary reference
 
@@ -321,7 +331,7 @@ Implement Show, Lesson, shared vocabulary, word reveal, and the private configur
 
 #### M3 implementation
 
-**Show** plays a clue once, silently. Any joined player with a clue can request their own when idle. **Lesson** starts a music lesson. While the lesson is waiting, any joined player can play the demonstration, start an attempt, retry after a miss, change lessons, or end the lesson. The first valid playback request starts the action and concurrent requests get a busy response. The controller skips rounds that cannot give everyone a turn with the available colours and at most two pads per person. The Lesson button is unavailable when no round fits.
+**Show** transmits a clue once with visual signs and any configured Entish speech. Any joined player with a clue can request their own when idle. **Lesson** starts a music lesson. While the lesson is waiting, any joined player can play the demonstration, start an attempt, retry after a miss, change lessons, or end the lesson. The first valid playback request starts the action and concurrent requests get a busy response. The controller skips rounds that cannot give everyone a turn with the available colours and at most two pads per person. The Lesson button is unavailable when no round fits.
 
 Starting a lesson chooses the easiest compatible round that the group has yet to complete, using file order to break ties. Once the group has completed every compatible round, lessons can repeat in the same difficulty order. Failures do not advance progression. Completed round IDs are saved with the shared vocabulary and have the same expiry and reset behaviour.
 
@@ -346,7 +356,7 @@ The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample p
 | Setting in `[display]` | Sample | Meaning |
 |---|---:|---|
 | `block_length` | 10 | LEDs per alternating colour block |
-| `sign_ms` | 1000 | Duration of each sign display |
+| `sign_ms` | 1000 | Minimum duration of each clue sign and duration of a standalone sign preview |
 | `word_gap_ms` | 250 | Dark pause between words in one clue part |
 | `part_gap_ms` | 750 | Dark pause between clue parts |
 | `note_gap_ms` | 40 | Dark interval within the end of a musical note, capped at one quarter of its duration |
@@ -487,3 +497,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.38 | 2026-12-12 | Added round difficulty, shared completion tracking and a Different lesson action. |
 | 0.39 | 2026-12-12 | Added optional per-round backing and vocal levels for the reward mix. |
 | 0.40 | 2026-12-12 | Added the configurable word ceremony and renamed the player-facing Teach control to Lesson. |
+| 0.41 | 2026-12-12 | Added optional Entish pronunciation for clues and the word revelation ceremony. |

@@ -8,6 +8,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import sys
+import wave
 
 
 def load_run(folder):
@@ -129,13 +130,83 @@ def summarize(settings, trace, samples):
     }
 
 
+def check_entish(folder, settings, trace, samples, issues):
+    def frames(ms):
+        return (ms * settings["rate"] + 500) // 1000
+
+    def recording(name):
+        if not name:
+            return array.array("h")
+        with wave.open(str(folder / "fixtures" / name), "rb") as wav:
+            return array.array("h", wav.readframes(wav.getnframes()))
+
+    red, teal, blue = 0x420000, 0x002040, 0x000042
+    open_group = (None, (red, red))
+    close_group = (None, (blue, blue))
+    home = ("entish/whale_2_5.wav", (red, teal))
+    water = ("entish/whale_2_2.wav", (teal, teal))
+    expected = [open_group, home, water, close_group, open_group, water, close_group]
+    signs = [event for event in trace if event["type"] == "clue_sign"]
+    lights = [event for event in trace if event["type"] == "led"]
+    reveals = [event for event in trace if event["type"] == "word_reveal"]
+    if len(signs) != 2 * len(expected) or len(reveals) != 1:
+        issues.append({"unexpected_entish_capture": {"signs": len(signs), "reveals": len(reveals)}})
+        return
+
+    def check_audio(start, end, recorded):
+        return samples[start * 2:end * 2] == recorded
+
+    def silent(start, end):
+        return 2 * end <= len(samples) and not any(samples[start * 2:end * 2])
+
+    def sign_at(start, end, colours):
+        changes = [event for event in lights if start <= event["audible"] < end]
+        return (bool(changes) and all((event["first"], event["second"]) == colours for event in changes))
+
+    for show in range(2):
+        previous_end = None
+        for index, (name, colours) in enumerate(expected):
+            sign = signs[show * len(expected) + index]
+            start, speech_end, end = sign["start"], sign["speech_end"], sign["end"]
+            speech = recording(name)
+            gap = frames(20 if index == 4 else 10)
+            if previous_end is not None and (start - previous_end != gap or not silent(previous_end, start) or
+                                             not sign_at(previous_end, start, (0, 0))):
+                issues.append({"entish_clue_gap": sign})
+            if (sign["index"] != index or speech_end - start != len(speech) // 2 or
+                    end - start != max(frames(50), len(speech) // 2) or
+                    not check_audio(start, speech_end, speech) or not silent(speech_end, end) or
+                    not sign_at(start, end, colours)):
+                issues.append({"entish_clue_sign": sign, "show": show + 1})
+            previous_end = end
+
+    reveal = reveals[0]
+    name, colours = (home, water)[reveal["word"]]
+    if (not check_audio(reveal["announcement"], reveal["announcement_end"], recording("announcement.wav")) or
+            not silent(reveal["announcement_end"], reveal["sign"]) or
+            not check_audio(reveal["sign"], reveal["gloss"], recording(name)) or
+            not check_audio(reveal["gloss"], reveal["wave"], recording("gloss.wav")) or
+            not sign_at(reveal["sign"], reveal["wave"], colours)):
+        issues.append({"entish_word_reveal": reveal})
+
+    spoken = [(sign["start"], sign["speech_end"]) for sign in signs]
+    spoken.append((reveal["announcement"], reveal["wave"]))
+    for event in trace:
+        if (event["type"] in ("simulated_starvation", "alsa_recovery") and
+                any(start <= event["submitted"] < end for start, end in spoken)):
+            issues.append({"entish_playback_queue_gap": event})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path, help="directory from server.py after it has stopped")
     parser.add_argument("--require-stable-count-in", action="store_true", help="fail on playback starvation during a count-in")
     parser.add_argument("--require-stable-ticks", action="store_true", help="fail on playback starvation before the last tick ends")
     args = parser.parse_args()
-    report = summarize(*load_run(args.run))
+    settings, trace, samples = load_run(args.run)
+    report = summarize(settings, trace, samples)
+    if settings.get("fixture") == "entish":
+        check_entish(args.run, settings, trace, samples, report["pcm_issues"])
     print(json.dumps(report, indent=2))
     recovery = report["alsa_recoveries"]
     starvation = report["simulated_starvations"]

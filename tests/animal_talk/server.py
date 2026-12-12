@@ -88,6 +88,13 @@ join_prompt = Your test word?
 words = HOME
 """
 
+ENTISH = """[entish]
+directory = entish
+RED = 5
+TEAL = 2
+
+"""
+
 
 def write_wave(path, ms, left=0, right=0, frequency=0):
     samples = array.array("h")
@@ -119,6 +126,20 @@ word = ROCK, gloss.wav, RED, BLUE, Rock
 
 [clues]""").replace("words = HOME", "words = HOME SKY LEAF SEA ROCK")
         pitches.extend([("d", 587), ("f", 698)])
+    elif fixture == "entish":
+        vocabulary = ENTISH + vocabulary.replace("[vocabulary]", "BLUE = 0x000042\n\n[vocabulary]")
+        vocabulary = vocabulary.replace("[clues]", """word = WATER, gloss.wav, TEAL, TEAL, Water
+
+[grammar]
+open = RED, RED
+close = BLUE, BLUE
+
+[clues]""").replace("words = HOME", "words = (HOME WATER) (WATER)")
+        entish = work / "entish"
+        entish.mkdir()
+        # HOME lists syllable 5 first. Provide only the canonical 2_5 file.
+        write_wave(entish / "whale_2_5.wav", 160, right=3150, frequency=570)
+        write_wave(entish / "whale_2_2.wav", 25, right=2900, frequency=710)
     for number, difficulty, tolerance, notes in entries:
         rounds += ROUND.format(number=number, tempo=tempo, tolerance=tolerance)
         if difficulty is not None:
@@ -170,7 +191,7 @@ def main():
     parser.add_argument("--update-ms", type=int, default=5)
     parser.add_argument("--speed", type=int, default=1)
     parser.add_argument("--tempo", type=int, default=600, help="fixture count-in BPM (60–600)")
-    parser.add_argument("--fixture", choices=("performance", "selection"), default="performance")
+    parser.add_argument("--fixture", choices=("performance", "selection", "entish"), default="performance")
     parser.add_argument("--stall-every", type=int, default=0, help="delay every N controller updates")
     parser.add_argument("--stall-ms", type=int, default=0)
     args = parser.parse_args()

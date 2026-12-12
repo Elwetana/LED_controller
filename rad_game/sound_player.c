@@ -517,13 +517,18 @@ static uint64_t cue_end(const struct SoundPlayerCue* cue)
 static const struct SoundPlayerCue* cue_at(enum SoundVoice voice, uint64_t position)
 {
     const struct Voice* track = &voices[voice];
-    for (int i = track->count - 1; i >= 0; --i)
+    // Find the latest cue that has started, including when it has already ended.
+    int first = 0, last = track->count;
+    while (first < last)
     {
-        const struct SoundPlayerCue* cue = &track->cues[i];
-        if (position >= cue->start_frame)
-            return position < cue_end(cue) ? cue : NULL;
+        int middle = first + (last - first) / 2;
+        if (track->cues[middle].start_frame <= position)
+            first = middle + 1;
+        else
+            last = middle;
     }
-    return NULL;
+    const struct SoundPlayerCue* cue = first ? &track->cues[first - 1] : NULL;
+    return cue && position < cue_end(cue) ? cue : NULL;
 }
 
 static void render_clip(const struct SoundPlayerCue* cue, uint64_t position, int16_t stereo[CHANNELS])

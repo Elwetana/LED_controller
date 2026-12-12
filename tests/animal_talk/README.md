@@ -48,6 +48,17 @@ node browser.mjs --only selection --output results/selection/browser-results.jso
 
 The fixture covers difficulty defaults and tie-breaking, skipping incompatible rounds, progression after success, and replay after all compatible rounds have been completed. The browser cases also check that retries keep the pads and adaptive tolerance, changing lessons resets the tolerance without revealing a word, and the button is unavailable during playback or when no alternative fits.
 
+## Entish speech
+
+Use the Entish fixture for a clue shown before and after a word is learned. It generates short reference WAVs for a reversed syllable pair and a repeated pair. It also includes silent grouping signs.
+
+```sh
+python3 server.py --web /path/to/LED_programs --output results/entish --fixture entish --tempo 120
+node browser.mjs --only entish --output results/entish/browser-results.json
+```
+
+Stop the server to flush its captures, then run `python3 analyze.py results/entish`. The analyzer compares rendered samples with the fixture WAVs, checks the LED transitions and gaps, verifies that a reveal speaks Entish followed by Czech, and flags playback queue gaps during speech.
+
 ## Faults and audio diagnostics
 
 The play group checks perfect performances with two through six clients and checks that every joined player has an assigned, visible pad. The boundary cases isolate the first note and verify the actual arrival phase and frame are within tolerance. The group also submits an extra tap alongside a scored tap and another 8 ms later. A custom performance uses zero-based score-event and browser indices, one default timing error in milliseconds, and optional per-event overrides. Extra taps with the same `atMs` are dispatched together through their pads.

@@ -16,11 +16,20 @@ struct ColourPairNames
     char second[ANIMAL_TALK_COLOUR_NAME_SIZE];
 };
 
+struct EntishColour
+{
+    char name[ANIMAL_TALK_COLOUR_NAME_SIZE];
+    int syllable;
+};
+
 struct VocabularyReader
 {
     struct AnimalTalkVocabulary* vocabulary;
     struct ColourPairNames word_colours[ANIMAL_TALK_MAX_WORDS];
     struct ColourPairNames group_colours[2];
+    char entish_directory[160];
+    int entish_colour_count;
+    struct EntishColour entish_colours[ANIMAL_TALK_MAX_COLOURS];
     char expressions[ANIMAL_TALK_MAX_CLUES][ANIMAL_TALK_MAX_SIGNS * 24];
 };
 
@@ -195,6 +204,21 @@ static int read_reveal(struct AnimalTalkReveal* reveal, const char* name, const 
     return 0;
 }
 
+static int read_entish(struct VocabularyReader* reader, const char* name, const char* value)
+{
+    if (!strcmp(name, "directory"))
+        return read_text_once(reader->entish_directory, sizeof(reader->entish_directory), value);
+
+    int syllable;
+    if (!valid_name(name) || strlen(name) >= ANIMAL_TALK_COLOUR_NAME_SIZE ||
+        reader->entish_colour_count == ANIMAL_TALK_MAX_COLOURS || !parse_number(value, 10, 1, 6, &syllable))
+        return 0;
+    struct EntishColour* colour = &reader->entish_colours[reader->entish_colour_count++];
+    strcpy(colour->name, name);
+    colour->syllable = syllable;
+    return 1;
+}
+
 static int read_config(void* user, const char* section, const char* name, const char* value)
 {
     struct VocabularyReader* reader = user;
@@ -209,6 +233,8 @@ static int read_config(void* user, const char* section, const char* name, const 
         return !strcmp(name, "wav") && read_text_once(vocabulary->intro_wav, sizeof(vocabulary->intro_wav), value);
     if (!strcmp(section, "reveal"))
         return read_reveal(&vocabulary->reveal, name, value);
+    if (!strcmp(section, "entish"))
+        return read_entish(reader, name, value);
     if (!strcmp(section, "clues"))
         return !strcmp(name, "join_prompt") &&
                read_text_once(vocabulary->join_prompt, sizeof(vocabulary->join_prompt), value);
@@ -333,7 +359,57 @@ static int resolve_clues(struct VocabularyReader* reader)
     return 1;
 }
 
-static int resolve_config(struct VocabularyReader* reader)
+static int resolve_entish(struct VocabularyReader* reader, const char* path)
+{
+    char* directory = reader->entish_directory;
+    if (!directory[0])
+    {
+        if (reader->entish_colour_count)
+            fprintf(stderr, "Animal Talk config: [entish] requires directory\n");
+        return reader->entish_colour_count == 0;
+    }
+    if (!resolve_wav_path(path, directory, sizeof(reader->entish_directory)))
+    {
+        fprintf(stderr, "Animal Talk Entish directory path too long\n");
+        return 0;
+    }
+
+    struct AnimalTalkVocabulary* vocabulary = reader->vocabulary;
+    int syllables[ANIMAL_TALK_MAX_COLOURS] = {0};
+    for (int i = 0; i < reader->entish_colour_count; ++i)
+    {
+        const struct EntishColour* mapping = &reader->entish_colours[i];
+        int colour = find_colour(&vocabulary->language, mapping->name);
+        if (colour < 0 || syllables[colour])
+        {
+            fprintf(stderr, "Animal Talk config: unknown or repeated Entish colour %s\n", mapping->name);
+            return 0;
+        }
+        syllables[colour] = mapping->syllable;
+    }
+    for (int i = 0; i < vocabulary->word_count; ++i)
+    {
+        struct AnimalTalkWord* word = &vocabulary->words[i];
+        int first = syllables[word->colours[0]];
+        int second = syllables[word->colours[1]];
+        if (!first || !second)
+        {
+            fprintf(stderr, "Animal Talk config: [entish] needs a syllable for both colours of %s\n", word->name);
+            return 0;
+        }
+        int lower = first < second ? first : second;
+        int higher = first < second ? second : first;
+        int length = snprintf(word->entish_wav, sizeof(word->entish_wav), "%s/whale_%d_%d.wav", directory, lower, higher);
+        if (length < 0 || (size_t)length >= sizeof(word->entish_wav))
+        {
+            fprintf(stderr, "Animal Talk Entish WAV path too long for %s\n", word->name);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int resolve_config(struct VocabularyReader* reader, const char* path)
 {
     struct AnimalTalkVocabulary* vocabulary = reader->vocabulary;
     if (vocabulary->note_gap_ms < 0)
@@ -361,7 +437,7 @@ static int resolve_config(struct VocabularyReader* reader)
                 return 0;
     }
 
-    if (!resolve_clues(reader))
+    if (!resolve_clues(reader) || !resolve_entish(reader, path))
         return 0;
     for (int i = 0; i < vocabulary->word_count; ++i)
         vocabulary->teachable_count += vocabulary->words[i].teachable;
@@ -404,7 +480,7 @@ int AnimalTalk_load_vocabulary(const char* path, struct AnimalTalkVocabulary* vo
     reader->vocabulary = vocabulary;
     int error = ini_parse_file(file, read_config, reader);
     fclose(file);
-    int valid = !error && resolve_config(reader);
+    int valid = !error && resolve_config(reader, path);
     free(reader);
     if (!valid)
     {
