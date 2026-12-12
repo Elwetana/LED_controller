@@ -358,7 +358,7 @@ Parentheses display the two reserved signs. The longer pause separates top-level
 
 #### Feedback, progress and calibration
 
-The Animal Talk mode button activates the game and replaces the tree menu with its dedicated screen in the same page. **Tree controls** restores the menu while the active source keeps running. The in-page screen and the direct `/animal_talk.html` page use the same game panel and script. The menu gets its entries from JavaScript source modules. A new menu source registers its entry and any controls or stylesheet in its own module, then adds a single import to `http/js/tree_controls.js` in the HTTP repository.
+The Animal Talk mode button activates the game and opens its dedicated page at `/animal_talk.html`. Refreshing the page reconnects the browser to the game. **Tree controls** opens the menu while the active source keeps running. The menu gets its entries from JavaScript source modules. A new menu source registers its entry and any controls or stylesheet in its own module, then adds a single import to `http/js/tree_controls.js` in the HTTP repository.
 
 After a Teach attempt, the controller plays the existing `sound/level_cleared.wav` or `sound/level_failed.wav`. Before displaying a newly learned sign, it plays two `sound/m3_tick.wav` cues to draw attention to the tree. The bundled pitches and tick cover installs without those older WAVs.
 
