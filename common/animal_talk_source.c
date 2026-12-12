@@ -394,10 +394,10 @@ static void publish_updates(void)
             publish_player(game.players[i].token, i);
 }
 
-static void schedule_section(int cue_count, uint64_t backing_start, uint64_t backing_end)
+static void schedule_section(int cue_count, uint64_t backing_start, uint64_t backing_end, int backing_gain_percent)
 {
     game.backing_cue = (struct SoundPlayerCue){
-        game.backing, backing_start, backing_end, 0, game.round.start_frame, 0
+        game.backing, backing_start, backing_end, 0, game.round.start_frame, 0, backing_gain_percent
     };
     SoundPlayer_schedule(SOUND_BACKING, &game.backing_cue, backing_end > backing_start ? 1 : 0);
     SoundPlayer_schedule(SOUND_EFFECT, game.cues, cue_count);
@@ -414,7 +414,7 @@ static int trigger_note(int pitch, unsigned int tag, uint64_t start, uint64_t en
     uint64_t gap = display_frames(game.vocabulary.note_gap_ms);
     uint64_t max_gap = (end - start) / 4;
     uint64_t tag_end = end - (gap < max_gap ? gap : max_gap);
-    struct SoundPlayerCue note = {game.pitches[pitch], start, end, 0, 0, tag};
+    struct SoundPlayerCue note = {game.pitches[pitch], start, end, 0, 0, tag, 100};
     if (SoundPlayer_queue_note(note, &game.rounds.envelope, tag_end))
         return 1;
     fprintf(stderr, "Animal Talk could not schedule %s in %s at audio frame %llu\n",
@@ -424,7 +424,7 @@ static int trigger_note(int pitch, unsigned int tag, uint64_t start, uint64_t en
 
 static void start_show(const struct AnimalTalkClue* clue)
 {
-    schedule_section(0, 0, 0);
+    schedule_section(0, 0, 0, 100);
     game.phase = SHOWING;
     game.showing_clue = clue;
     game.clue_position = 0;
@@ -479,13 +479,13 @@ static int draw_word(void)
 
 static uint64_t add_effect(int cue, SoundClip* clip, uint64_t start)
 {
-    game.cues[cue] = (struct SoundPlayerCue){clip, start, 0, 0, 0, 0};
+    game.cues[cue] = (struct SoundPlayerCue){clip, start, 0, 0, 0, 0, 100};
     return start + SoundPlayer_clip_frames(clip);
 }
 
 static void start_intro(void)
 {
-    schedule_section(0, 0, 0);
+    schedule_section(0, 0, 0, 100);
     uint64_t start = SoundPlayer_next_frame();
     game.section_end = add_effect(0, game.intro_sound, start);
     SoundPlayer_schedule(SOUND_EFFECT, game.cues, 1);
@@ -505,7 +505,7 @@ static void start_reveal(void)
     record_activity(1);
     game.sign_word = word;
     game.phase = REVEAL;
-    schedule_section(0, 0, 0);
+    schedule_section(0, 0, 0, 100);
 
     uint64_t start = SoundPlayer_next_frame();
     start = add_effect(0, game.attention_sound, start) + display_frames(120);
@@ -528,7 +528,7 @@ static const char* show_learned_word(const char* name)
     if (word < 0 || !game.vocabulary.words[word].learned)
         return "{\"result\":\"word_not_learned\"}";
 
-    schedule_section(0, 0, 0);
+    schedule_section(0, 0, 0, 100);
     game.sign_word = word;
     game.sign_start = SoundPlayer_next_frame();
     game.sign_end = game.sign_start + display_frames(game.vocabulary.sign_ms);
@@ -621,7 +621,7 @@ static void prepare_count_in(void)
     for (int i = 0; i < game.round.beats_per_bar; ++i)
     {
         uint64_t start = count_in_start + i * game.round.beat_frames;
-        game.cues[i] = (struct SoundPlayerCue){game.tick, start, start + tick_frames, 0, 0, 0};
+        game.cues[i] = (struct SoundPlayerCue){game.tick, start, start + tick_frames, 0, 0, 0, 100};
     }
     game.backing_start = count_in_start + game.round.beats_per_bar * game.round.beat_frames;
     game.section_end = game.backing_start + (game.round.end_frame - game.round.start_frame);
@@ -656,7 +656,7 @@ static int start_demo(void)
             return 0;
         }
     }
-    schedule_section(game.round.beats_per_bar, game.backing_start, game.section_end);
+    schedule_section(game.round.beats_per_bar, game.backing_start, game.section_end, 100);
     SoundPlayer_buffer_through(game.section_end);
     game.phase = DEMONSTRATION;
     return 1;
@@ -688,7 +688,7 @@ static void start_response(void)
     prepare_count_in();
     game.round_id = animal_talk_source.current_time;
     reset_attempt();
-    schedule_section(game.round.beats_per_bar, game.backing_start, game.section_end);
+    schedule_section(game.round.beats_per_bar, game.backing_start, game.section_end, 100);
     // Drop back to the interactive buffer before the first eligible tap.
     uint64_t first_note = game.backing_start + game.round.notes[0].offset_frames;
     uint64_t first_eligible = first_note > game.round.tolerance_frames ? first_note - game.round.tolerance_frames : 0;
@@ -713,11 +713,13 @@ static void start_feedback(int success)
     {
         uint64_t reward_start = game.feedback_end;
         game.section_end = reward_start + (game.round.end_frame - game.round.start_frame);
-        game.cues[1] = (struct SoundPlayerCue){game.vocal, reward_start, game.section_end, 0, game.round.start_frame, 0};
-        schedule_section(2, reward_start, game.section_end);
+        game.cues[1] = (struct SoundPlayerCue){
+            game.vocal, reward_start, game.section_end, 0, game.round.start_frame, 0, game.round.reward_vocal_gain_percent
+        };
+        schedule_section(2, reward_start, game.section_end, game.round.reward_backing_gain_percent);
     }
     else
-        schedule_section(1, 0, 0);
+        schedule_section(1, 0, 0, 100);
 
     int completed = success && AnimalTalk_complete_round(&game.progress, game.round.number);
     record_activity(completed);
@@ -955,7 +957,7 @@ static void end_lesson(void)
                  (unsigned long long)game.round_id);
     else
         game.round_id = 0;
-    schedule_section(0, 0, 0);
+    schedule_section(0, 0, 0, 100);
     SoundPlayer_clear_notes();
     game.lesson = (struct AnimalTalkLesson){0};
     game.super_tap = 0;
@@ -1090,7 +1092,7 @@ static int start_lesson(int round, int count)
     game.round_id = 0;
     game.backing = game.backings[round];
     game.vocal = game.vocals[round];
-    schedule_section(0, 0, 0);
+    schedule_section(0, 0, 0, 100);
     SoundPlayer_clear_notes();
     game.phase = LESSON;
     game.players_changed = 1;
@@ -1178,7 +1180,7 @@ static const char* preview_colours(char* colours)
     game.calibration_first = (ws2811_led_t)strtoul(colours, NULL, 16);
     game.calibration_second = (ws2811_led_t)strtoul(colours + 7, NULL, 16);
     game.calibration_end = animal_talk_source.current_time + (uint64_t)CALIBRATION_MS * 1000000;
-    schedule_section(0, 0, 0);
+    schedule_section(0, 0, 0, 100);
     game.phase = CALIBRATION;
     return "{\"result\":\"ok\"}";
 }

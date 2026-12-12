@@ -373,16 +373,30 @@ async function failedPerformanceFeedback() {
     await phase("result");
     const reports = await Promise.all(players.map((_, player) => feedbackOn(player, result, lesson)));
     assert.ok(reports.every(rows => rows.played.some(note => note.lane > 0)));
-    const distance = await page.locator(".performance-scroll").evaluate(scroll => {
+    const scroll = page.locator(".performance-scroll");
+    await scroll.scrollIntoViewIfNeeded();
+    const positions = () => scroll.evaluate(scroll => {
         const elements = [".performance-expected .performance-note", ".performance-played .performance-note", ".performance-beats"]
             .map(selector => scroll.querySelector(selector));
-        const before = elements.map(element => element.getBoundingClientRect().left);
-        scroll.scrollLeft = scroll.scrollWidth;
-        const after = elements.map(element => element.getBoundingClientRect().left);
-        return {offset: scroll.scrollLeft, movement: before.map((x, i) => x - after[i])};
+        return {offset: scroll.scrollLeft, left: elements.map(element => element.getBoundingClientRect().left)};
     });
-    assert.ok(distance.offset > 0, "Narrow viewport failed to scroll");
-    assert.ok(distance.movement.every(movement => Math.abs(movement - distance.offset) < 1));
+    assert.equal(await scroll.evaluate(element => getComputedStyle(element).scrollbarWidth), "none");
+    const bounds = await scroll.boundingBox();
+    const y = bounds.y + bounds.height / 2;
+    const before = await positions();
+    await page.mouse.move(bounds.x + bounds.width * 0.75, y);
+    await page.mouse.down();
+    await page.mouse.move(Math.max(1, bounds.x - 4), y, {steps: 6});
+    await page.mouse.up();
+    const after = await positions();
+    const distance = after.offset - before.offset;
+    assert.ok(distance > 0, "Dragging failed to scroll the timeline");
+    assert.ok(before.left.every((x, i) => Math.abs(x - after.left[i] - distance) < 1));
+    assert.equal(await scroll.evaluate(element => element.classList.contains("is-dragging")), false);
+
+    await scroll.focus();
+    await page.keyboard.press("ArrowLeft");
+    await until("left arrow scrolls the focused timeline", async () => (await positions()).offset < after.offset);
 
     await players[1].page.reload();
     await feedbackOn(1, result, lesson);
@@ -426,7 +440,7 @@ async function failedPerformanceFeedback() {
     await click("#teach");
     await phase("lesson");
     await page.locator("#performance-feedback").waitFor({state: "hidden"});
-    return {first: result, retry: retry.result.score, scroll: distance.offset};
+    return {first: result, retry: retry.result.score, scroll: distance};
 }
 
 async function lostTapReply() {

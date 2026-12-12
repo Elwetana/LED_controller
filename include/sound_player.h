@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #define SOUND_PLAYER_SAMPLE_RATE 44100
+#define SOUND_PLAYER_MAX_CUE_GAIN_PERCENT 400
 
 typedef struct SoundClip SoundClip;
 
@@ -22,6 +23,7 @@ struct SoundPlayerCue
     int loop;           /* With a zero end frame, loop until replaced. */
     uint64_t clip_start_frame; /* Source frame in the normalized clip. */
     unsigned int tag; /* Caller-defined effect ID. Zero leaves the cue untagged. */
+    int gain_percent; /* 100 plays the cue at its original level. */
 };
 
 struct SoundPlayerEnvelope

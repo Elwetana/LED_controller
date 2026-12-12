@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.38 — lesson difficulty and selection
+**Version:** 0.39 — reward mix levels
 
 **Date:** 2026-12-12
 
@@ -237,6 +237,8 @@ The bundled configuration uses original synthetic placeholders for the note bank
 
 The demonstration combines the backing and the scored Dave Choir notes. In the reply the backing accompanies notes triggered by the players. On success, the controller plays the two recorded stems from the same source offset and on the same output frame, after the success jingle and before the word reveal. The reward playback has no generated choir notes or scoring.
 
+A round can set `reward_backing_gain_percent` and `reward_vocal_gain_percent` to balance the two stems during the reward. Both are integers from 0 to 400 and default to 100. Use 0 to mute a stem and values above 100 to boost it. For example, backing at 70 and vocal at 100 lowers the backing by about 3 dB relative to the vocal. The gain applies only during the reward.
+
 ### 6.4 Timing model
 
 **Proposed:** One authoritative clock on the Pi, ideally anchored to audio playback/sample position. Expected note events, scoring, count-ins and LED transitions use that timeline. Distinguish submitted audio samples from actual audible playback; device buffering and LED update latency may require measured compensation. Use monotonic time for elapsed intervals and explicit units. Avoid independent browser or Python rhythm timers. No beat detection is needed for an authored score.
@@ -323,7 +325,7 @@ Each completed failed attempt increases the lesson's current timing tolerance by
 
 After an unsuccessful attempt, each participating phone shows the collective performance as two rows, **Expected** and **Played**. The controller supplies the authored onset frames, actual tap frames, assigned players and colours, and existing match results. Both rows share a continuous axis relative to the start of the backing. **Played** keeps every accepted tap, including unmatched taps and any accepted onsets outside the score's range, in arrival order. The phone outlines the owner's notes in both rows and shows the group and personal matched counts.
 
-The rows and beat grid scroll together. Rectangles have a target width of at least 24 CSS pixels and each lane is about 32 pixels high. When rectangles overlap, extra lanes keep them individually visible at their true onset. The comparison stays visible in the discussion phase, hides during a demonstration or a new attempt, and is replaced by the latest failure. Reconnecting restores it for the same attempt.
+The rows and beat grid scroll together. Drag or swipe anywhere on the track to move it horizontally. The scrollbar is hidden, and the track can also be scrolled with the arrow keys when focused. Rectangles have a target width of at least 24 CSS pixels and each lane is about 32 pixels high. When rectangles overlap, extra lanes keep them individually visible at their true onset. The comparison stays visible in the discussion phase, hides during a demonstration or a new attempt, and is replaced by the latest failure. Reconnecting restores it for the same attempt.
 
 The controller publishes changes to a joined phone's panel over an event stream. Phones keep the last panel state during transport failures and retry submitted actions with the same action ID. The controller returns the cached result for duplicate deliveries so one action is applied once. While an action is pending, the phone disables the next menu action and keeps playable pads available.
 
@@ -473,3 +475,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.36 | 2026-12-11 | Pushed game updates to phones, retried actions safely, accepted early matching taps, and increased the queue headroom for scheduled metronome playback. |
 | 0.37 | 2026-12-12 | Added numbered pads and shared performance timelines with personal highlighting after failed attempts. |
 | 0.38 | 2026-12-12 | Added round difficulty, shared completion tracking and a Different lesson action. |
+| 0.39 | 2026-12-12 | Added optional per-round backing and vocal levels for the reward mix. |

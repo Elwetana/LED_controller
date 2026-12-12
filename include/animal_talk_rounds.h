@@ -35,6 +35,8 @@ struct AnimalTalkRound
     int difficulty;
     char backing[160];
     char vocal[160];
+    int reward_backing_gain_percent;
+    int reward_vocal_gain_percent;
     uint64_t start_frame;
     uint64_t end_frame;
     uint64_t tolerance_frames;

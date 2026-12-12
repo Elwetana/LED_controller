@@ -129,6 +129,7 @@ static struct RoundEntry* get_round(struct RoundReader* reader, int number)
         return NULL;
     struct RoundEntry* entry = &reader->entries[reader->count++];
     entry->round.number = number;
+    entry->round.reward_backing_gain_percent = entry->round.reward_vocal_gain_percent = -1;
     entry->start_ms = entry->end_ms = entry->tolerance_ms = -1;
     return entry;
 }
@@ -174,6 +175,12 @@ static int read_config(void* user, const char* section, const char* name, const 
         return read_wav_path(round->backing, sizeof(round->backing), value);
     if (!strcmp(name, "vocal"))
         return read_wav_path(round->vocal, sizeof(round->vocal), value);
+    if (!strcmp(name, "reward_backing_gain_percent"))
+        return round->reward_backing_gain_percent < 0 &&
+               read_integer(value, 0, SOUND_PLAYER_MAX_CUE_GAIN_PERCENT, &round->reward_backing_gain_percent);
+    if (!strcmp(name, "reward_vocal_gain_percent"))
+        return round->reward_vocal_gain_percent < 0 &&
+               read_integer(value, 0, SOUND_PLAYER_MAX_CUE_GAIN_PERCENT, &round->reward_vocal_gain_percent);
     if (!strcmp(name, "beats_per_bar"))
         return !round->beats_per_bar && read_integer(value, 1, ANIMAL_TALK_MAX_BEATS_PER_BAR, &round->beats_per_bar);
     if (!strcmp(name, "bpm"))
@@ -210,6 +217,10 @@ static int validate_round(struct RoundEntry* entry)
 
     if (!round->difficulty)
         round->difficulty = ANIMAL_TALK_MIN_DIFFICULTY;
+    if (round->reward_backing_gain_percent < 0)
+        round->reward_backing_gain_percent = 100;
+    if (round->reward_vocal_gain_percent < 0)
+        round->reward_vocal_gain_percent = 100;
     round->start_frame = ms_to_frames(entry->start_ms);
     round->end_frame = ms_to_frames(entry->end_ms);
     round->tolerance_frames = ms_to_frames(entry->tolerance_ms);

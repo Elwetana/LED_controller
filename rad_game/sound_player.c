@@ -587,7 +587,10 @@ static void mix_clip(const struct SoundPlayerCue* cue, uint64_t position, int ga
     int16_t stereo[CHANNELS] = {0};
     render_clip(cue, position, stereo);
     for (int channel = 0; channel < CHANNELS; ++channel)
-        mix[channel] += stereo[channel] * gain / FULL_GAIN;
+    {
+        int sample = stereo[channel] * gain / FULL_GAIN;
+        mix[channel] += sample * cue->gain_percent / 100;
+    }
 }
 
 static void render_audio(int16_t* output, int frames)
@@ -598,11 +601,13 @@ static void render_audio(int16_t* output, int frames)
     {
         uint64_t position = first + i;
         const struct SoundPlayerCue* effect = cue_at(SOUND_EFFECT, position);
+        const struct SoundPlayerCue* backing_cue = cue_at(SOUND_BACKING, position);
         int16_t backing[CHANNELS] = {0};
-        render_clip(cue_at(SOUND_BACKING, position), position, backing);
+        render_clip(backing_cue, position, backing);
         unsigned int shift = effect ? backing_shift : 0;
-        mix[i][0] = backing[0] >> shift;
-        mix[i][1] = backing[1] >> shift;
+        int backing_gain = backing_cue ? backing_cue->gain_percent : 0;
+        mix[i][0] = (backing[0] >> shift) * backing_gain / 100;
+        mix[i][1] = (backing[1] >> shift) * backing_gain / 100;
 
         int gain = FULL_GAIN;
         if (effect && effect->end_frame)
@@ -750,7 +755,7 @@ void SoundPlayer_clear_notes(void)
 void SoundPlayer_play(enum SoundVoice voice, SoundClip* clip, int loop)
 {
     struct SoundPlayerCue* cue = &voices[voice].immediate;
-    *cue = (struct SoundPlayerCue){clip, SoundPlayer_next_frame(), 0, loop, 0, 0};
+    *cue = (struct SoundPlayerCue){clip, SoundPlayer_next_frame(), 0, loop, 0, 0, 100};
     SoundPlayer_schedule(voice, cue, clip ? 1 : 0);
 }
 
