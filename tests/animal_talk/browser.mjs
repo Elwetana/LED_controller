@@ -302,6 +302,7 @@ async function feedbackOn(player, result, lesson) {
                     number: Number(note.textContent), frame: Number(note.dataset.frame),
                     player: Number(note.dataset.player), lane: Number(note.dataset.lane),
                     mine: note.classList.contains("is-mine"),
+                    sharedOnset: note.classList.contains("shared-onset"),
                     colour: note.style.getPropertyValue("--performance-note-colour").trim(),
                     x: rect.left - origin, width: rect.width
                 };
@@ -312,9 +313,9 @@ async function feedbackOn(player, result, lesson) {
             number: note.number, frame: note.frame, player: note.player,
             mine: note.player === playerSlot, colour: note.colour
         })));
-        assert.ok(rows[row].every(note => note.width >= 24));
+        assert.ok(rows[row].every(note => note.width >= 20));
         const laneEnds = new Map();
-        for (const note of rows[row]) {
+        for (const note of [...rows[row]].sort((a, b) => a.x - b.x)) {
             assert.ok(note.x + 0.1 >= (laneEnds.get(note.lane) ?? 0), "Notes overlap in the same lane");
             laneEnds.set(note.lane, note.x + note.width);
         }
@@ -376,8 +377,7 @@ async function failedPerformanceFeedback() {
               "The close inputs did not reach the controller together");
 
     await phase("result");
-    const reports = await Promise.all(players.map((_, player) => feedbackOn(player, result, lesson)));
-    assert.ok(reports.every(rows => rows.played.some(note => note.lane > 0)));
+    await Promise.all(players.map((_, player) => feedbackOn(player, result, lesson)));
     const scroll = page.locator(".performance-scroll");
     await scroll.scrollIntoViewIfNeeded();
     const positions = () => scroll.evaluate(scroll => {
@@ -406,19 +406,28 @@ async function failedPerformanceFeedback() {
     await players[1].page.reload();
     await feedbackOn(1, result, lesson);
 
-    // Exercise exact ties and a post-excerpt onset independently of browser delivery jitter.
+    // Exercise close taps, exact ties and a post-excerpt onset without browser delivery jitter.
     const tiedReport = structuredClone(result);
-    const tied = tiedReport.timeline.played;
-    tied.at(-2).frame = tied.at(-3).frame;
-    tied.at(-1).frame = tiedReport.timeline.phrase_frames + settings.rate / 20;
+    const step = expected[1].frame - expected[0].frame;
+    const onsets = [0, Math.round(step * 0.65), step * 3, step * 3, Math.round(step * 3.1),
+                    tiedReport.timeline.phrase_frames + settings.rate / 20];
+    tiedReport.timeline.played = onsets.map((frame, i) => ({...played[i % played.length], frame}));
     const reconnecting = players[1].page;
     const reportUrl = new URL("/animal_talk/report", base).href;
+    await reconnecting.setViewportSize({width: 200, height: 720});
     await reconnecting.route(reportUrl, route => route.fulfill({json: tiedReport}));
     await reconnecting.reload();
     const tiedRows = await feedbackOn(1, tiedReport, lesson);
-    assert.equal(tiedRows.played.at(-3).x, tiedRows.played.at(-2).x);
-    assert.notEqual(tiedRows.played.at(-3).lane, tiedRows.played.at(-2).lane);
-    assert.ok(tiedRows.played.at(-1).x > tiedRows.expected.at(-1).x);
+    const [short, wide, firstTie, secondTie, nearTie, late] = tiedRows.played;
+    assert.equal(short.lane, wide.lane, "Close taps with room for their numbers should share a lane");
+    assert.equal(wide.width, 36);
+    assert.ok(short.width < wide.width && short.width <= wide.x - short.x);
+    assert.equal(firstTie.x, secondTie.x);
+    assert.notEqual(firstTie.lane, secondTie.lane);
+    assert.equal(secondTie.sharedOnset, true);
+    assert.ok(nearTie.x > secondTie.x && nearTie.lane > 0);
+    assert.equal(nearTie.sharedOnset, false);
+    assert.ok(late.x > tiedRows.expected.at(-1).x);
     await reconnecting.unroute(reportUrl);
     await reconnecting.reload();
     await feedbackOn(1, result, lesson);
@@ -700,6 +709,38 @@ async function entishSpeech() {
     return {learned: word};
 }
 
+async function playerAnimalHeading() {
+    const rawAnswer = "Té  St";
+    await join(2, rawAnswer);
+    const {page} = players[0];
+    await page.setViewportSize({width: 320, height: 720});
+    const animal = page.locator("#animal-talk-animal");
+    await animal.waitFor();
+    assert.equal(await animal.textContent(), rawAnswer);
+    assert.equal(await players[1].page.locator("#animal-talk-animal").isVisible(), false);
+
+    const heading = await animal.evaluate(element => {
+        const title = element.parentElement;
+        const text = document.createRange();
+        text.selectNodeContents(title.firstChild);
+        const textBounds = text.getBoundingClientRect();
+        const labelBounds = element.getBoundingClientRect();
+        return {sameLine: labelBounds.left >= textBounds.right && labelBounds.top < textBounds.bottom,
+                smaller: parseFloat(getComputedStyle(element).fontSize) < parseFloat(getComputedStyle(title).fontSize)};
+    });
+    assert.deepEqual(heading, {sameLine: true, smaller: true});
+
+    await page.reload();
+    await animal.waitFor();
+    assert.equal(await animal.textContent(), rawAnswer);
+    await click("#leave");
+    await animal.waitFor({state: "hidden"});
+    await click("#join-helper");
+    await page.locator("#teach").waitFor();
+    assert.equal(await animal.isVisible(), false);
+    return heading;
+}
+
 try {
     if (["all", "play"].includes(options.only)) {
         for (let count = 2; count <= 6; ++count)
@@ -731,6 +772,7 @@ try {
         await runCase("action buttons wait for a pending retry", actionButtonsDuringRetry);
     }
     if (["all", "feedback"].includes(options.only)) {
+        await runCase("original animal appears beside the heading and survives refresh", playerAnimalHeading);
         await runCase("numbered shared pitches and a correct performance", numberedPerformance);
         await runCase("failed timeline, personal highlights, scrolling and retry", failedPerformanceFeedback);
     }

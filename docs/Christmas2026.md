@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.41 — Entish speech
+**Version:** 0.42 — player heading and timeline spacing
 
 **Date:** 2026-12-12
 
@@ -345,7 +345,7 @@ Each completed failed attempt increases the lesson's current timing tolerance by
 
 After an unsuccessful attempt, each participating phone shows the collective performance as two rows, **Expected** and **Played**. The controller supplies the authored onset frames, actual tap frames, assigned players and colours, and existing match results. Both rows share a continuous axis relative to the start of the backing. **Played** keeps every accepted tap, including unmatched taps and any accepted onsets outside the score's range, in arrival order. The phone outlines the owner's notes in both rows and shows the group and personal matched counts.
 
-The rows and beat grid scroll together. Drag or swipe anywhere on the track to move it horizontally. The scrollbar is hidden, and the track can also be scrolled with the arrow keys when focused. Rectangles have a target width of at least 24 CSS pixels and each lane is about 32 pixels high. When rectangles overlap, extra lanes keep them individually visible at their true onset. The comparison stays visible in the discussion phase, hides during a demonstration or a new attempt, and is replaced by the latest failure. Reconnecting restores it for the same attempt.
+The rows and beat grid scroll together. Drag or swipe anywhere on the track to move it horizontally. The scrollbar is hidden, and the track can also be scrolled with the arrow keys when focused. Rectangles are 36 CSS pixels wide when space allows and narrow to 20 pixels to fit close taps on the same lane. Extra lanes appear when the numbers need more room. Exactly simultaneous taps share a vertical mark at their true onset. Each lane is about 32 pixels high. The comparison stays visible in the discussion phase, hides during a demonstration or a new attempt, and is replaced by the latest failure. Reconnecting restores it for the same attempt.
 
 The controller publishes changes to a joined phone's panel over an event stream. Phones keep the last panel state during transport failures and retry submitted actions with the same action ID. The controller returns the cached result for duplicate deliveries so one action is applied once. While an action is pending, the phone disables the next menu action and keeps playable pads available.
 
@@ -369,7 +369,7 @@ Vocabulary swatches and group markers on the phone use a minimum HSL lightness o
 
 The optional `[intro]` WAV plays once per saved session when Animal Talk starts. Join is available during the recording. The phone's **Rules** panel explains the actions and shows the grouping signs. Any joined player can replay the audio when the tree is idle.
 
-The `[clues]` section supplies `join_prompt`, the question shown on the Join screen. Python folds case and removes whitespace and diacritics before passing the answer to the controller. Use the resulting key as the suffix of a `[clue.<key>]` section. Keys accept up to 23 lowercase ASCII letters, digits, hyphens or underscores. For example, `Sněžná sova` matches `[clue.sneznasova]`. Joining as a helper gives access to Lesson and Vocabulary. A matching answer also enables **Show** for that player's clue. The whole group watches the same tree.
+The `[clues]` section supplies `join_prompt`, the question shown on the Join screen. Python folds case and removes whitespace and diacritics before passing the answer to the controller. Use the resulting key as the suffix of a `[clue.<key>]` section. Keys accept up to 23 lowercase ASCII letters, digits, hyphens or underscores. For example, `Sněžná sova` matches `[clue.sneznasova]`. After joining, the player’s original answer appears in smaller type beside the Animal Talk heading on their phone and survives a page refresh. Joining as a helper gives access to Lesson and Vocabulary. A matching answer also enables **Show** for that player's clue. The whole group watches the same tree.
 
 ```ini
 [grammar]
@@ -498,3 +498,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.39 | 2026-12-12 | Added optional per-round backing and vocal levels for the reward mix. |
 | 0.40 | 2026-12-12 | Added the configurable word ceremony and renamed the player-facing Teach control to Lesson. |
 | 0.41 | 2026-12-12 | Added optional Entish pronunciation for clues and the word revelation ceremony. |
+| 0.42 | 2026-12-12 | Displayed the joined animal answer and let timeline rectangles narrow before stacking. |

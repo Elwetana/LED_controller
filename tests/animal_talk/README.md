@@ -73,7 +73,7 @@ node browser.mjs --only traffic --traffic 30
 
 The network group drops a successful tap reply and verifies that the retry uses the same action ID and scores the tap only once. It also checks that a submitted action retries across a brief offline period, that the next action waits for a pending reply, and that idle browsers send no status requests. The traffic group generates artificial load with six concurrent status requests per browser per burst, for 1,080 requests with six browsers and 30 bursts. The controller can inject stalls with `--stall-every 35 --stall-ms 90`. Set `--update-ms 20` to approximate the production controller's 20 ms frame interval. The test defaults to 5 ms to keep scheduling error small during browser input tests.
 
-The feedback group checks numbered pads with six players, compares a failed performance across three phones, and verifies the scroll and report lifecycle. It also injects a report with exact simultaneous and post-excerpt onsets to check the layout independently of browser delivery jitter.
+The feedback group checks that a player sees their original animal answer after joining and refreshing. It tests numbered pads with six players, compares a failed performance across three phones, and verifies the scroll and report lifecycle. A generated report checks rectangle widths and stacking for close, simultaneous and post-excerpt onsets independently of browser delivery jitter.
 
 The admin cases use a generated announcement WAV and a shortened word ceremony. They check that the new word appears in the shared vocabulary when the sign is revealed. The controller trace records the announcement, gloss, wave and fade boundaries as audio frames and samples LED colours during the animation.
 
