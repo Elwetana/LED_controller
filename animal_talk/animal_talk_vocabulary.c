@@ -180,6 +180,21 @@ static int read_group(struct VocabularyReader* reader, const char* name, const c
     return !pair->first[0] && read_colour_pair(&value, pair) && !value;
 }
 
+static int read_reveal(struct AnimalTalkReveal* reveal, const char* name, const char* value)
+{
+    if (!strcmp(name, "wav"))
+        return read_text_once(reveal->wav, sizeof(reveal->wav), value);
+    if (!strcmp(name, "announcement_wait_ms"))
+        return reveal->announcement_wait_ms < 0 && parse_number(value, 10, 0, 60000, &reveal->announcement_wait_ms);
+    if (!strcmp(name, "sign_wait_ms"))
+        return reveal->sign_wait_ms < 0 && parse_number(value, 10, 0, 60000, &reveal->sign_wait_ms);
+    if (!strcmp(name, "wave_ms"))
+        return reveal->wave_ms < 0 && parse_number(value, 10, 0, 60000, &reveal->wave_ms);
+    if (!strcmp(name, "fade_ms"))
+        return reveal->fade_ms < 0 && parse_number(value, 10, 0, 60000, &reveal->fade_ms);
+    return 0;
+}
+
 static int read_config(void* user, const char* section, const char* name, const char* value)
 {
     struct VocabularyReader* reader = user;
@@ -192,6 +207,8 @@ static int read_config(void* user, const char* section, const char* name, const 
         return !strcmp(name, "word") && read_word(reader, value);
     if (!strcmp(section, "intro"))
         return !strcmp(name, "wav") && read_text_once(vocabulary->intro_wav, sizeof(vocabulary->intro_wav), value);
+    if (!strcmp(section, "reveal"))
+        return read_reveal(&vocabulary->reveal, name, value);
     if (!strcmp(section, "clues"))
         return !strcmp(name, "join_prompt") &&
                read_text_once(vocabulary->join_prompt, sizeof(vocabulary->join_prompt), value);
@@ -376,6 +393,8 @@ int AnimalTalk_load_vocabulary(const char* path, struct AnimalTalkVocabulary* vo
     memset(vocabulary, 0, sizeof(*vocabulary));
     vocabulary->block_length = vocabulary->sign_ms = vocabulary->word_gap_ms = vocabulary->part_gap_ms = -1;
     vocabulary->note_gap_ms = -1;
+    struct AnimalTalkReveal* reveal = &vocabulary->reveal;
+    reveal->announcement_wait_ms = reveal->sign_wait_ms = reveal->wave_ms = reveal->fade_ms = -1;
     struct VocabularyReader* reader = calloc(1, sizeof(*reader));
     if (!reader)
     {
@@ -407,5 +426,18 @@ int AnimalTalk_load_vocabulary(const char* path, struct AnimalTalkVocabulary* vo
         fprintf(stderr, "Animal Talk intro WAV path too long\n");
         return 0;
     }
+    if (reveal->wav[0] && !resolve_wav_path(path, reveal->wav, sizeof(reveal->wav)))
+    {
+        fprintf(stderr, "Animal Talk reveal WAV path too long\n");
+        return 0;
+    }
+    if (reveal->announcement_wait_ms < 0)
+        reveal->announcement_wait_ms = 3000;
+    if (reveal->sign_wait_ms < 0)
+        reveal->sign_wait_ms = 1500;
+    if (reveal->wave_ms < 0)
+        reveal->wave_ms = 4000;
+    if (reveal->fade_ms < 0)
+        reveal->fade_ms = 1000;
     return 1;
 }

@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,7 +30,7 @@
 
 enum
 {
-    REVEAL_CUE_COUNT = 3,
+    REVEAL_CUE_COUNT = 2,
     MAX_EFFECT_CUES = (int)ANIMAL_TALK_MAX_BEATS_PER_BAR > REVEAL_CUE_COUNT ?
                       ANIMAL_TALK_MAX_BEATS_PER_BAR : REVEAL_CUE_COUNT,
     FEEDBACK_DELAY_MS = 500,
@@ -110,7 +111,7 @@ static struct
     uint64_t vocabulary_revision;
     SoundClip* success_sound;
     SoundClip* failure_sound;
-    SoundClip* attention_sound;
+    SoundClip* reveal_announcement;
     SoundClip* intro_sound;
     uint64_t random;
     const struct AnimalTalkClue* showing_clue;
@@ -118,7 +119,8 @@ static struct
     int sign_word;
     uint64_t sign_start;
     uint64_t sign_end;
-    uint64_t reveal_again;
+    uint64_t reveal_wave_start;
+    uint64_t reveal_fade_start;
     char vocabulary_reply[64 + (256 + 2 * ANIMAL_TALK_COLOUR_NAME_SIZE) * ANIMAL_TALK_MAX_WORDS];
     struct SoundPlayerCue backing_cue;
     struct SoundPlayerCue cues[MAX_EFFECT_CUES];
@@ -494,29 +496,49 @@ static void start_intro(void)
     record_activity(1);
 }
 
-static void start_reveal(void)
+static void learn_word(int word)
+{
+    if (game.vocabulary.words[word].learned)
+        return;
+    game.vocabulary.words[word].learned = 1;
+    ++game.vocabulary_revision;
+    record_activity(1);
+}
+
+static void start_reveal(uint64_t after_frame)
 {
     int word = draw_word();
     if (word < 0)
         return;
 
-    game.vocabulary.words[word].learned = 1;
-    ++game.vocabulary_revision;
-    record_activity(1);
     game.sign_word = word;
     game.phase = REVEAL;
     schedule_section(0, 0, 0, 100);
 
-    uint64_t start = SoundPlayer_next_frame();
-    start = add_effect(0, game.attention_sound, start) + display_frames(120);
-    start = add_effect(1, game.attention_sound, start);
+    const struct AnimalTalkReveal* reveal = &game.vocabulary.reveal;
+    uint64_t announcement_start = after_frame + display_frames(reveal->announcement_wait_ms);
+    uint64_t submitted = SoundPlayer_next_frame();
+    if (announcement_start < submitted)
+        announcement_start = submitted;
 
-    uint64_t gap = display_frames(game.vocabulary.word_gap_ms);
-    game.sign_start = start + gap;
-    game.sign_end = game.sign_start + display_frames(game.vocabulary.sign_ms);
-    uint64_t gloss_start = game.sign_end + gap;
-    game.reveal_again = add_effect(2, game.glosses[word], gloss_start) + gap;
-    SoundPlayer_schedule(SOUND_EFFECT, game.cues, REVEAL_CUE_COUNT);
+    uint64_t announcement_end = announcement_start;
+    int cue_count = 0;
+    if (game.reveal_announcement)
+        announcement_end = add_effect(cue_count++, game.reveal_announcement, announcement_start);
+    game.sign_start = announcement_end + display_frames(reveal->sign_wait_ms);
+    game.reveal_wave_start = add_effect(cue_count++, game.glosses[word], game.sign_start);
+    game.reveal_fade_start = game.reveal_wave_start + display_frames(reveal->wave_ms);
+    game.sign_end = game.reveal_fade_start + display_frames(reveal->fade_ms);
+    SoundPlayer_schedule(SOUND_EFFECT, game.cues, cue_count);
+    record_activity(0);
+#ifdef ANIMAL_TALK_TEST
+    AnimalTalkTest_trace("word_reveal", "\"after\":%llu,\"announcement\":%llu,\"announcement_end\":%llu,"
+                         "\"sign\":%llu,\"wave\":%llu,\"fade\":%llu,\"end\":%llu",
+                         (unsigned long long)after_frame, (unsigned long long)announcement_start,
+                         (unsigned long long)announcement_end, (unsigned long long)game.sign_start,
+                         (unsigned long long)game.reveal_wave_start, (unsigned long long)game.reveal_fade_start,
+                         (unsigned long long)game.sign_end);
+#endif
 }
 
 static const char* show_learned_word(const char* name)
@@ -540,10 +562,13 @@ static int displayed_sign(uint64_t audible)
 {
     if (game.phase == REVEAL)
     {
-        uint64_t end = game.reveal_again + display_frames(game.vocabulary.sign_ms);
-        if (audible >= end)
+        if (audible < game.sign_start)
+            return -1;
+
+        learn_word(game.sign_word);
+        if (audible >= game.sign_end)
             game.phase = LOBBY;
-        else if ((audible >= game.sign_start && audible < game.sign_end) || audible >= game.reveal_again)
+        else
             return game.sign_word;
     }
     else if (game.phase == WORD_PREVIEW)
@@ -553,7 +578,7 @@ static int displayed_sign(uint64_t audible)
         else if (audible >= game.sign_start)
             return game.sign_word;
     }
-else if (game.phase == SHOWING)
+    else if (game.phase == SHOWING)
     {
         uint64_t duration = display_frames(game.vocabulary.sign_ms);
         while (audible >= game.sign_end)
@@ -572,6 +597,36 @@ else if (game.phase == SHOWING)
             return game.showing_clue->signs[game.clue_position].sign;
     }
     return -1;
+}
+
+static void draw_reveal_animation(ws2811_led_t* leds, int count, ws2811_led_t first, ws2811_led_t second,
+                                  uint64_t audible)
+{
+    const double cycle = 6.283185307179586;
+    uint64_t wave_frame = audible < game.reveal_fade_start ? audible : game.reveal_fade_start;
+    double seconds = (double)(wave_frame - game.reveal_wave_start) / SOUND_PLAYER_SAMPLE_RATE;
+    double wave_strength = fmin(1.0, seconds * 4.0);
+    double fade = 1.0;
+    if (audible > game.reveal_fade_start)
+        fade = (double)(game.sign_end - audible) / (game.sign_end - game.reveal_fade_start);
+
+    int block = game.vocabulary.block_length;
+    for (int i = 0; i < count; ++i)
+    {
+        double position = (double)i / count;
+        // Two and three crests travel at different speeds along the chain.
+        double first_wave = cos(cycle * (2.0 * position - 0.75 * seconds));
+        double second_wave = cos(cycle * (3.0 * position - 1.35 * seconds));
+        double brightness = 1.0 - wave_strength * (0.23 - 0.14 * first_wave - 0.09 * second_wave);
+        ws2811_led_t colour = (i / block) % 2 == 0 ? first : second;
+        leds[i] = multiply_rgb_color(colour, brightness * fade);
+    }
+#ifdef ANIMAL_TALK_TEST
+    if (count > 0)
+        AnimalTalkTest_trace("word_reveal_led", "\"audible\":%llu,\"first\":%u,\"next_block\":%u,\"last\":%u",
+                             (unsigned long long)audible, (unsigned int)leds[0],
+                             (unsigned int)leds[block < count ? block : 0], (unsigned int)leds[count - 1]);
+#endif
 }
 
 static unsigned int language_swatch_rgb(ws2811_led_t rgb)
@@ -1269,7 +1324,8 @@ static const char* handle_request(char* request, char* response, size_t size)
             return "{\"result\":\"busy\"}";
         if (learned_count() == game.vocabulary.teachable_count)
             return "{\"result\":\"all_learned\"}";
-        start_reveal();
+        start_reveal(SoundPlayer_audible_frame());
+        learn_word(game.sign_word);
         return admin_reply(response, size);
     }
     if (!strcmp(request, "admin_super_tap"))
@@ -1499,7 +1555,7 @@ static int AnimalTalk_update(int frame, ws2811_t* strip)
             game.phase = RESULT;
     }
     if (game.phase == REWARD && audible >= game.section_end)
-        start_reveal();
+        start_reveal(game.section_end);
     if (game.phase == DEMONSTRATION && audible >= game.section_end)
         game.phase = READY;
     if (game.phase == COUNT_IN && audible >= game.backing_start)
@@ -1552,6 +1608,13 @@ static int AnimalTalk_update(int frame, ws2811_t* strip)
             first = second = rhythm_rgb(game.lesson.players[player].entries[pad].colour);
         }
     }
+    if (sign >= 0 && game.phase == REVEAL && audible >= game.reveal_wave_start)
+    {
+        game.shown_first = first;
+        game.shown_second = second;
+        draw_reveal_animation(strip->channel[0].leds, animal_talk_source.n_leds, first, second, audible);
+        return 1;
+    }
     if (first == game.shown_first && second == game.shown_second)
         return 0;
 #ifdef ANIMAL_TALK_TEST
@@ -1568,6 +1631,8 @@ static int AnimalTalk_update(int frame, ws2811_t* strip)
 
 static void AnimalTalk_destruct(void)
 {
+    if (game.phase == REVEAL)
+        learn_word(game.sign_word);
     if (game.reply)
         zmq_close(game.reply);
     if (game.updates)
@@ -1606,18 +1671,21 @@ static int load_assets(void)
     }
     game.success_sound = SoundPlayer_load_clip("sound/level_cleared.wav");
     game.failure_sound = SoundPlayer_load_clip("sound/level_failed.wav");
-    game.attention_sound = SoundPlayer_load_clip("sound/m3_tick.wav");
     if (!game.success_sound)
         game.success_sound = game.tick;
     if (!game.failure_sound)
         game.failure_sound = game.tick;
-    if (!game.attention_sound)
-        game.attention_sound = game.tick;
 
     if (game.vocabulary.intro_wav[0])
     {
         game.intro_sound = SoundPlayer_load_clip(game.vocabulary.intro_wav);
         if (!game.intro_sound)
+            return 0;
+    }
+    if (game.vocabulary.reveal.wav[0])
+    {
+        game.reveal_announcement = SoundPlayer_load_clip(game.vocabulary.reveal.wav);
+        if (!game.reveal_announcement)
             return 0;
     }
     for (int i = 0; i < game.vocabulary.word_count; ++i)

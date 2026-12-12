@@ -64,6 +64,8 @@ The network group drops a successful tap reply and verifies that the retry uses 
 
 The feedback group checks numbered pads with six players, compares a failed performance across three phones, and verifies the scroll and report lifecycle. It also injects a report with exact simultaneous and post-excerpt onsets to check the layout independently of browser delivery jitter.
 
+The admin cases use a generated announcement WAV and a shortened word ceremony. They check that the new word appears in the shared vocabulary when the sign is revealed. The controller trace records the announcement, gloss, wave and fade boundaries as audio frames and samples LED colours during the animation.
+
 | File | What it records |
 |---|---|
 | `browser-results.json` | Case results, requested performances, controller arrival of the first tap, tap replies and browser errors |

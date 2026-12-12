@@ -50,6 +50,15 @@ struct AnimalTalkClue
     struct AnimalTalkClueSign signs[ANIMAL_TALK_MAX_SIGNS];
 };
 
+struct AnimalTalkReveal
+{
+    char wav[160];
+    int announcement_wait_ms;
+    int sign_wait_ms;
+    int wave_ms;
+    int fade_ms;
+};
+
 struct AnimalTalkVocabulary
 {
     int block_length;
@@ -63,6 +72,7 @@ struct AnimalTalkVocabulary
     struct AnimalTalkWord words[ANIMAL_TALK_MAX_WORDS];
     int teachable_count;
     char intro_wav[160];
+    struct AnimalTalkReveal reveal;
     char join_prompt[96];
     int has_groups;
     int group_colours[2][2];

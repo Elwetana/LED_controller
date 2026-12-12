@@ -62,6 +62,13 @@ word_gap_ms = 10
 part_gap_ms = 20
 note_gap_ms = 20
 
+[reveal]
+wav = announcement.wav
+announcement_wait_ms = 400
+sign_wait_ms = 200
+wave_ms = 600
+fade_ms = 250
+
 [rhythm_colours]
 BLUE = 0x2674ff
 RED = 0xc04020
@@ -69,9 +76,10 @@ GOLD = 0xffba24
 
 [colours]
 RED = 0x420000
+TEAL = 0x002040
 
 [vocabulary]
-word = HOME, gloss.wav, RED, RED, Home
+word = HOME, gloss.wav, RED, TEAL, Home
 
 [clues]
 join_prompt = Your test word?
@@ -124,8 +132,9 @@ word = ROCK, gloss.wav, RED, BLUE, Rock
         write_wave(work / (name + ".wav"), 1100, right=3500, frequency=frequency)
     write_wave(work / "backing.wav", 760, right=750, frequency=131)
     write_wave(work / "vocal.wav", 760, right=1000, frequency=262)
+    write_wave(work / "announcement.wav", 70, right=1800, frequency=350)
     write_wave(work / "gloss.wav", 50, right=2500, frequency=410)
-    for name, frequency in (("level_cleared", 600), ("level_failed", 200), ("m3_tick", 900)):
+    for name, frequency in (("level_cleared", 600), ("level_failed", 200)):
         write_wave(work / "sound" / (name + ".wav"), 20, right=2000, frequency=frequency)
 
 

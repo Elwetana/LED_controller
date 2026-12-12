@@ -1,10 +1,10 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.39 — reward mix levels
+**Version:** 0.40 — word revelation ceremony
 
 **Date:** 2026-12-12
 
-**Status:** M1 and two-player M2 tested on the tree. Show, Teach and Vocabulary are implemented. M3a playback has been verified on the Pi with synthetic audio and simulated LEDs. Production recordings and verification on the tree are pending.
+**Status:** M1 and two-player M2 tested on the tree. Show, Lesson and Vocabulary are implemented. M3a playback has been verified on the Pi with synthetic audio and simulated LEDs. Production recordings and verification on the tree are pending.
 
 **Intended repository location:** `LED_controller/docs/Christmas2026.md`
 
@@ -35,7 +35,7 @@ The tree is the primary shared display, not a peripheral effect of a browser gam
 
 ## 2. Overall activity
 
-**Agreed:** The tree has a secret message expressed in a small vocabulary of visual concept signs. Players can ask it to **Show** the message at any time when idle, or to **Teach** them a new word. The meaning of the complete message is never automatically translated by the game.
+**Agreed:** The tree has a secret message expressed in a small vocabulary of visual concept signs. When the tree is idle, players can ask it to **Show** the message or start a **Lesson** to learn a new word. The meaning of the complete message is never automatically translated by the game.
 
 The group learns words by successfully reproducing short musical phrases. Each successful lesson reveals one previously unknown word. Everyone can consult a shared **Vocabulary** tab on their phones. They decide when they know enough to investigate a possible hiding place.
 
@@ -43,14 +43,14 @@ The group learns words by successfully reproducing short musical phrases. Each s
 |---|---|---|
 | Join | No interruption to current activity | Identify player and show assigned musical colour/pitch when available |
 | Showing | Transmit the entire clue as a sequence of visual word signs, with no spoken translation | Request display; consult vocabulary |
-| Teaching | Demonstrate a musical phrase, accept a cooperative reply, evaluate it, and on success teach one word | All participants contribute using their assigned controls |
+| Lesson | Demonstrate a musical phrase, accept a cooperative reply, evaluate it, and reveal one word on success | All participants contribute using their assigned controls |
 | Vocabulary | No change to tree by default | Display all words already learned by the group |
 
 **Agreed:** Showing is not gated by musical success; players can revisit the clue as often as useful. A lesson rewards new information rather than access to the clue itself. No mandatory order of learning is required. The group may leave to search before all words have been learned.
 
-**Agreed:** A successful Teach lesson draws uniformly at random from the unlearned words used in any personal clue. Words shared by several clues enter the pool once. Revealed words join the shared Vocabulary and leave the draw pool.
+**Agreed:** A successful lesson draws uniformly at random from the unlearned words used in any personal clue. Words shared by several clues enter the pool once. Revealed words join the shared Vocabulary and leave the draw pool.
 
-**Proposed:** Allow one active tree activity at a time and return an explicit busy status for competing requests. On failure, allow another demonstration and retry. Once all words are learned, Teaching can indicate completion. Showing and Vocabulary remain available.
+**Proposed:** Allow one active tree activity at a time and return an explicit busy status for competing requests. On failure, allow another demonstration and retry. Once all words are learned, the Lesson button is disabled. Show and Vocabulary remain available.
 
 The approximate desired experience is a social Christmas activity potentially lasting around half an hour, not a rigid timed game. Actual duration will depend on the music, retries, repeated readings and discussion. There is no countdown to the physical search.
 
@@ -77,7 +77,17 @@ A mixed pair is displayed as alternating blocks along the LED chain, with both c
 
 **Agreed:** On successful performance, choose one previously unrevealed word, display its sign and speak its meaning. Add the sign and gloss to the vocabulary available to all clients. Use a distinct, calm presentation so the transition from music to language is apparent.
 
-**Proposed:** play a short success cue; pause; show the sign; speak the gloss; show the sign again. Update the shared vocabulary at the reveal (not before the successful lesson). Give each word a recorded Czech gloss, which can be prerecorded offline. Keep the intended associations private.
+The success cue and musical reward finish before the word ceremony starts. The tree waits 3 seconds, plays the prerecorded “And your word is…” announcement, then waits another 1.5 seconds. The sign appears as the tree starts speaking the recorded Czech gloss, and the word becomes available in the shared **Vocabulary**. When the gloss ends, two overlapping waves of brightness travel along the chain for 4 seconds. The alternating colour blocks stay in place. The tree holds the last wave pattern as it fades to darkness over 1 second. Switching sources during the ceremony saves the earned word.
+
+Set the announcement and timing in `[reveal]` in [vocabulary.ini](../animal_talk/vocabulary.ini). The WAV path is relative to that INI. With `wav` omitted, the ceremony uses the configured pauses and proceeds to the sign in silence. The WAV and the spoken gloss each play for their recorded length. Each timing setting accepts integers from 0 to 60000 milliseconds.
+
+| Setting in `[reveal]` | Default | Meaning |
+|---|---:|---|
+| `wav` | | Optional prerecorded announcement |
+| `announcement_wait_ms` | 3000 | Pause after the musical reward |
+| `sign_wait_ms` | 1500 | Pause after the announcement and before the sign and gloss |
+| `wave_ms` | 4000 | Duration of the travelling brightness waves after the gloss |
+| `fade_ms` | 1000 | Duration of the final fade to darkness |
 
 ### 3.4 Vocabulary reference
 
@@ -89,7 +99,7 @@ A mixed pair is displayed as alternating blocks along the LED chain, with both c
 
 Both repositories are public. This is a family game, not a requirement for adversarial cryptographic security.
 
-## 4. Musical teaching minigame
+## 4. Musical lesson
 
 ### 4.1 Player identity and cooperation
 
@@ -134,7 +144,7 @@ Phases and progress are owned by the controller. The exact sequence of readiness
 
 Use short excerpts from existing music and/or original material, with offline preparation. Familiar tunes may be recognizable even to people who cannot identify pitches by name. Jingle Bells, Ode to Joy and traditional Christmas melodies remain candidates. Jan Valta's recorded instrumental arrangements have provided a much stronger basis for the listening tests than synthesized accompaniment; use the actual backing stems where available and authorized, without resynthesizing or changing their tempo merely to fit a MIDI export. The final repertoire, excerpt boundaries, any ornament simplifications and treatment of whistled passages remain open. Use public-domain compositions, appropriately licensed material or original recordings with permission. Keep unreleased music and any samples without redistribution permission out of the public repositories; this is separate from the family's relaxed approach to clue secrecy (section 3.5).
 
-**Agreed:** Define melodies and timings offline. Choose excerpts with enough note events and pitch variety for the current player count. Teach assigns the pads and colours at the start of the lesson. A pitch change requires a colour change. The two halves of a split pad and two pads sharing a pitch also require different colours. Consecutive repetitions on the same pad can keep its colour.
+**Agreed:** Define melodies and timings offline. Choose excerpts with enough note events and pitch variety for the current player count. The controller assigns the pads and colours at the start of the lesson. A pitch change requires a colour change. The two halves of a split pad and two pads sharing a pitch also require different colours. Consecutive repetitions on the same pad can keep its colour.
 
 A round needs at least half as many distinct pitches as players, rounded up, and at most twice as many. Each player and each assigned pad needs a turn. A pitch can be shared by two players if it occurs at least twice. Select another phrase when the available colours and turns cannot satisfy the lesson rules.
 
@@ -156,7 +166,7 @@ Set the separator in `[display]` as `note_gap_ms` in `vocabulary.ini`. The sampl
 
 ## 5. Phone interface and shared state
 
-**Agreed:** Browser-based phone controls replace the wired controllers. Each player gets a simple large input pad representing their colour and pitch. The group watches the tree, listens and talks; the phone is not the playing field. Provide Teaching, Showing and Vocabulary functions. Keep the game usable by people who join without musical knowledge.
+**Agreed:** Browser-based phone controls replace the wired controllers. Each player gets a simple large input pad representing their colour and pitch. The group watches the tree, listens and talks; the phone is not the playing field. Provide Show, Lesson and Vocabulary functions. Keep the game usable by people who join without musical knowledge.
 
 **Proposed interface:** join with a stable per-session identity; a large pad labelled with its pitch (or low/high for a two-pitch exercise) and colour; a way to audition the pair before play; obvious phase/ready/busy/retry status; shared vocabulary view. Use brief acknowledgments for connection/input where useful, without turning the phone into a competing game display. No live next-note sequence, automatic deciphering, or final answer field.
 
@@ -307,19 +317,19 @@ Each round can declare an integer `difficulty` from 1 (easiest) to 5 (hardest). 
 
 ### M3 — Language and integrated activity
 
-Implement Showing, Teaching, shared vocabulary, word reveal, and the private configuration boundary. Test with a dummy clue. Verify no premature reveal, no duplicate learned word, no lost shared state during ordinary reconnection, no overlapping incompatible tree activities, and no answer checker or automatic clue translation. Test the real palette/sign readability and phrase grouping on the tree. Decide persistence and reset behavior before deployment.
+Implement Show, Lesson, shared vocabulary, word reveal, and the private configuration boundary. Test with a dummy clue. Verify no premature reveal, no duplicate learned word, no lost shared state during ordinary reconnection, no overlapping incompatible tree activities, and no answer checker or automatic clue translation. Test the real palette/sign readability and phrase grouping on the tree. Decide persistence and reset behavior before deployment.
 
 #### M3 implementation
 
-**Show** plays a clue once, silently. Any joined player with a clue can request their own when idle. **Teach** starts a music lesson. While the lesson is waiting, any joined player can play the demonstration, start an attempt, retry after a miss, change lessons, or end the lesson. The first valid playback request starts the action and concurrent requests get a busy response. The controller skips rounds that cannot give everyone a turn with the available colours and at most two pads per person. Teach is unavailable when no round fits.
+**Show** plays a clue once, silently. Any joined player with a clue can request their own when idle. **Lesson** starts a music lesson. While the lesson is waiting, any joined player can play the demonstration, start an attempt, retry after a miss, change lessons, or end the lesson. The first valid playback request starts the action and concurrent requests get a busy response. The controller skips rounds that cannot give everyone a turn with the available colours and at most two pads per person. The Lesson button is unavailable when no round fits.
 
-Teach chooses the easiest compatible round that the group has yet to complete, using file order to break ties. Once the group has completed every compatible round, Teach can repeat rounds in the same difficulty order. Failures do not advance progression. Completed round IDs are saved with the shared vocabulary and have the same expiry and reset behaviour.
+Starting a lesson chooses the easiest compatible round that the group has yet to complete, using file order to break ties. Once the group has completed every compatible round, lessons can repeat in the same difficulty order. Failures do not advance progression. Completed round IDs are saved with the shared vocabulary and have the same expiry and reset behaviour.
 
 **Different lesson** is available between attempts when another round fits the joined players. It prefers rounds at or below the current difficulty among the alternatives the group has yet to try in that lesson session. Once it has exhausted the alternatives, the group can cycle through them again. Switching clears the previous attempt's report, assigns new pads to everyone currently joined, and restores the new round's configured tolerance. The group's vocabulary is preserved, and a word is revealed only through the usual success flow.
 
-Teach assigns pads when the lesson starts. With fewer pitches than players, it shares the most frequent pitches first and tries alternating their occurrences. It tries other ways to distribute the occurrences or other shared pitches if necessary. With more pitches than players, some players get two pads side by side. Teach shuffles the players and palette colours when applying a valid assignment. The phone labels distinct pitches from lowest to highest, starting at 1. Pads that share a pitch keep the same number and their assigned colours. Standard note names determine pitch order. Custom labels follow in declaration order. The tree shows the sounding pad's colour during the demonstration, and the phone highlights that pad. Demonstration and response retries keep the assignment and numbering. A player joining during a lesson can take part in the next one.
+The controller assigns pads when the lesson starts. With fewer pitches than players, it shares the most frequent pitches first and tries alternating their occurrences. It tries other ways to distribute the occurrences or other shared pitches if necessary. With more pitches than players, some players get two pads side by side. The controller shuffles the players and palette colours when applying a valid assignment. The phone labels distinct pitches from lowest to highest, starting at 1. Pads that share a pitch keep the same number and their assigned colours. Standard note names determine pitch order. Custom labels follow in declaration order. The tree shows the sounding pad's colour during the demonstration, and the phone highlights that pad. Demonstration and response retries keep the assignment and numbering. A player joining during a lesson can take part in the next one.
 
-The provisional success rule requires a match for every expected note within the configured timing window. Extra taps are reported in the browser console. On success the tree draws one unlearned word, displays its sign, plays its Czech WAV, and displays the sign again. All joined phones can open **Vocabulary** to see the learned signs and glosses. When the tree is idle, each learned entry can display its sign silently for the configured sign duration. Learned words survive phone reconnection, source changes, and controller restarts. Progress expires 60 minutes after the last accepted game interaction. Background status checks do not extend the session. Returning to Animal Talk opens the lobby with any saved words. After every word has been learned, Show and Vocabulary remain available.
+The provisional success rule requires a match for every expected note within the configured timing window. Extra taps are reported in the browser console. On success the tree draws one unlearned word for the reveal ceremony. All joined phones can open **Vocabulary** to see the learned signs and glosses. When the tree is idle, each learned entry can display its sign silently for the configured sign duration. Learned words survive phone reconnection, source changes, and controller restarts. Progress expires 60 minutes after the last accepted game interaction. Background status checks do not extend the session. Returning to Animal Talk opens the lobby with any saved words. After every word has been learned, Show and Vocabulary remain available.
 
 Each completed failed attempt increases the lesson's current timing tolerance by 2.5%, rounded to an audio frame. Growth stops at the excerpt length, which already covers every possible offset during a response. Replaying the demonstration and retrying the lesson keep the widened tolerance. The round report logs the tolerance used to score that attempt.
 
@@ -337,7 +347,7 @@ The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample p
 |---|---:|---|
 | `block_length` | 10 | LEDs per alternating colour block |
 | `sign_ms` | 1000 | Duration of each sign display |
-| `word_gap_ms` | 250 | Dark pause between words in one clue part and on either side of the spoken gloss |
+| `word_gap_ms` | 250 | Dark pause between words in one clue part |
 | `part_gap_ms` | 750 | Dark pause between clue parts |
 | `note_gap_ms` | 40 | Dark interval within the end of a musical note, capped at one quarter of its duration |
 
@@ -349,7 +359,7 @@ Vocabulary swatches and group markers on the phone use a minimum HSL lightness o
 
 The optional `[intro]` WAV plays once per saved session when Animal Talk starts. Join is available during the recording. The phone's **Rules** panel explains the actions and shows the grouping signs. Any joined player can replay the audio when the tree is idle.
 
-The `[clues]` section supplies `join_prompt`, the question shown on the Join screen. Python folds case and removes whitespace and diacritics before passing the answer to the controller. Use the resulting key as the suffix of a `[clue.<key>]` section. Keys accept up to 23 lowercase ASCII letters, digits, hyphens or underscores. For example, `Sněžná sova` matches `[clue.sneznasova]`. Joining as a helper gives access to Teach and Vocabulary. A matching answer also enables **Show** for that player's clue. The whole group watches the same tree.
+The `[clues]` section supplies `join_prompt`, the question shown on the Join screen. Python folds case and removes whitespace and diacritics before passing the answer to the controller. Use the resulting key as the suffix of a `[clue.<key>]` section. Keys accept up to 23 lowercase ASCII letters, digits, hyphens or underscores. For example, `Sněžná sova` matches `[clue.sneznasova]`. Joining as a helper gives access to Lesson and Vocabulary. A matching answer also enables **Show** for that player's clue. The whole group watches the same tree.
 
 ```ini
 [grammar]
@@ -366,25 +376,25 @@ words = (ABOVE) (SMALL WATER)
 words = (HOME (BIG WATER))
 ```
 
-Parentheses display the two reserved signs. The longer pause separates top-level groups. Use repeated `words` lines for longer expressions. The Teach pool contains the union of the content words used in the personal clues. Players see the group signs from the start.
+Parentheses display the two reserved signs. The longer pause separates top-level groups. Use repeated `words` lines for longer expressions. The lesson pool contains the union of the content words used in the personal clues. Players see the group signs from the start.
 
 #### Feedback, progress and calibration
 
 The Animal Talk mode button activates the game and opens its dedicated page at `/animal_talk.html`. Refreshing the page reconnects the browser to the game. **Tree controls** opens the menu while the active source keeps running. The menu gets its entries from JavaScript source modules. A new menu source registers its entry and any controls or stylesheet in its own module, then adds a single import to `http/js/tree_controls.js` in the HTTP repository.
 
-After a Teach attempt, the controller plays the existing `sound/level_cleared.wav` or `sound/level_failed.wav`. Before displaying a newly learned sign, it plays two `sound/m3_tick.wav` cues to draw attention to the tree. The bundled pitches and tick cover installs without those older WAVs.
+After a lesson attempt, the controller plays the existing `sound/level_cleared.wav` or `sound/level_failed.wav`. The bundled tick covers installs without those older WAVs.
 
 Progress is saved in the controller checkout at `animal_talk/progress`. To place it elsewhere, set `ANIMAL_TALK_PROGRESS` on the controller service. The progress file is local to the vocabulary INI in use. The admin page's **Give a word** button reveals one random unlearned word when the tree is idle. **Super tap** marks the active attempt for success during the count-in or response. The attempt plays out, followed by the normal feedback, vocal reward, and word reveal. The score report retains the actual tap results and records the override as `super_tap`. **Reset game** clears the group's progress and restarts the lobby after confirmation.
 
-The unlinked admin page at `/animal_talk_calibration.html` also reads the active rhythm and language palettes from the controller. Start Animal Talk on the tree and open the page directly. The palettes load when the page opens. Press a swatch to light the strip in that colour, or use the custom controls to compare two colours in alternating blocks. The previews use the configured block length, run for five seconds and can be stopped or replaced. Show and Teach are available again once the preview ends. Calibration requests cannot replace a clue, reveal or lesson.
+The unlinked admin page at `/animal_talk_calibration.html` also reads the active rhythm and language palettes from the controller. Start Animal Talk on the tree and open the page directly. The palettes load when the page opens. Press a swatch to light the strip in that colour, or use the custom controls to compare two colours in alternating blocks. The previews use the configured block length, run for five seconds and can be stopped or replaced. Show and Lesson are available again once the preview ends. Calibration requests cannot replace a clue, reveal or lesson.
 
 Preview values are temporary. To keep a colour, copy its `0xRRGGBB` value to the active vocabulary INI. Use `[colours]` for language signs and `[rhythm_colours]` for musical pads and notes. Define up to 16 distinct colours in each palette. Rhythm colour names can include spaces and Czech letters.
 
-Teach uses the palette in `[rhythm_colours]` to colour each lesson. If you have an older INI, remove the `[rhythm_roles]` section. The controller supports up to six joined players.
+Lessons use the palette in `[rhythm_colours]`. If you have an older INI, remove the `[rhythm_roles]` section. The controller supports up to six joined players.
 
 ### M3a — Musical playback upgrade
 
-The playback and reward changes in sections 6.3.1 and 6.3.2 are implemented. The scoring, pad allocation, Show, Teach and Vocabulary rules still apply. The Windows and Pi builds passed. Pi PCM captures verified overlapping releases, same-pitch retriggers, the feedback delay and natural final tail, sample-aligned vocal and backing playback, and word reveal after the reward.
+The playback and reward changes in sections 6.3.1 and 6.3.2 are implemented. The Windows and Pi builds passed. Pi PCM captures verified overlapping releases, same-pitch retriggers, the feedback delay and natural final tail, sample-aligned vocal and backing playback, and word reveal after the reward.
 
 Acceptance/verification:
 
@@ -476,3 +486,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.37 | 2026-12-12 | Added numbered pads and shared performance timelines with personal highlighting after failed attempts. |
 | 0.38 | 2026-12-12 | Added round difficulty, shared completion tracking and a Different lesson action. |
 | 0.39 | 2026-12-12 | Added optional per-round backing and vocal levels for the reward mix. |
+| 0.40 | 2026-12-12 | Added the configurable word ceremony and renamed the player-facing Teach control to Lesson. |

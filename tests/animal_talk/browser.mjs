@@ -105,7 +105,7 @@ async function click(selector, player = 0) {
 
 async function teach(count) {
     await join(count);
-    await click("#teach");
+    await players[0].page.getByRole("button", {name: "Lesson", exact: true}).click();
     const state = await phase("lesson");
     const activeSlots = state.sessions.flatMap((session, slot) => session ? [slot] : []);
     assert.equal(activeSlots.length, count);
@@ -542,6 +542,10 @@ async function superTap(attemptPhase) {
         await admin.getByText("Super tap accepted. This attempt will succeed when the music ends.", {exact: true}).waitFor();
         await phase("reward");
         await phase("reveal");
+        assert.deepEqual(await learnedWords(), [], "The phones showed the new word before the sign");
+        await players[0].page.getByText("Watch and listen to the tree for your new word.", {exact: true}).waitFor();
+        await until("the word appears in the shared vocabulary during the ceremony", async () => (await learnedWords()).length === 1);
+        assert.equal((await snapshot()).phase, "reveal");
         await phase("lobby");
         const completed = await report();
         assert.equal(completed.round_id, attempt.attempt);
