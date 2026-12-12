@@ -109,6 +109,7 @@ static struct
     uint64_t section_end;
     uint64_t feedback_end;
     int response_success;
+    int super_tap;
     uint64_t round_id;
     int matched[ANIMAL_TALK_MAX_NOTES];
     int timing_ms[ANIMAL_TALK_MAX_NOTES];
@@ -513,7 +514,7 @@ else if (game.phase == SHOWING)
     return -1;
 }
 
-static unsigned int vocabulary_swatch_rgb(ws2811_led_t rgb)
+static unsigned int language_swatch_rgb(ws2811_led_t rgb)
 {
     hsl_t colour;
     rgb2hsl(rgb, &colour);
@@ -541,8 +542,8 @@ static const char* vocabulary_reply(void)
                                "{\"name\":\"%s\",\"rgb\":\"#%06x\",\"display_rgb\":\"#%06x\"},"
                                "{\"name\":\"%s\",\"rgb\":\"#%06x\",\"display_rgb\":\"#%06x\"}]},",
                                word->name, word->gloss, first->name, (unsigned int)first->rgb,
-                               vocabulary_swatch_rgb(first->rgb), second->name, (unsigned int)second->rgb,
-                               vocabulary_swatch_rgb(second->rgb));
+                               language_swatch_rgb(first->rgb), second->name, (unsigned int)second->rgb,
+                               language_swatch_rgb(second->rgb));
         if (written < 0 || (size_t)written >= size - length - 2)
             return "{\"result\":\"invalid\"}";
         length += written;
@@ -611,6 +612,7 @@ static void start_response(void)
 #endif
     memset(game.matched, 0, sizeof(game.matched));
     game.extra = 0;
+    game.super_tap = 0;
     schedule_section(game.round.beats_per_bar, game.backing_start, game.section_end);
     // Drop back to the interactive buffer before the first eligible tap.
     uint64_t first_note = game.backing_start + game.round.notes[0].offset_frames;
@@ -681,9 +683,10 @@ static void finish_response(void)
                            game.rounds.pitches[pad->pitch].name, rhythm_rgb(pad->colour),
                            game.extra_taps[i].offset_ms);
     }
-    int success = matches == game.round.note_count;
-    snprintf(game.report + length, sizeof(game.report) - length, "],\"extra_taps_omitted\":%u,\"success\":%s}}",
-             game.extra - recorded, success ? "true" : "false");
+    int success = game.super_tap || matches == game.round.note_count;
+    snprintf(game.report + length, sizeof(game.report) - length,
+             "],\"extra_taps_omitted\":%u,\"success\":%s,\"super_tap\":%s}}",
+             game.extra - recorded, success ? "true" : "false", game.super_tap ? "true" : "false");
 
     if (!success)
     {
@@ -798,6 +801,7 @@ static void end_lesson(void)
     schedule_section(0, 0, 0);
     SoundPlayer_clear_notes();
     game.lesson = (struct AnimalTalkLesson){0};
+    game.super_tap = 0;
     game.phase = LOBBY;
 }
 
@@ -937,11 +941,12 @@ static const char* join_info(char* response, size_t size)
     if (game.vocabulary.has_groups)
     {
         const int (*group)[2] = game.vocabulary.group_colours;
+        const struct AnimalTalkColour* colours = game.vocabulary.language.colours;
         snprintf(brackets, sizeof(brackets), "[[\"#%06x\",\"#%06x\"],[\"#%06x\",\"#%06x\"]]",
-                 (unsigned int)game.vocabulary.language.colours[group[0][0]].rgb,
-                 (unsigned int)game.vocabulary.language.colours[group[0][1]].rgb,
-                 (unsigned int)game.vocabulary.language.colours[group[1][0]].rgb,
-                 (unsigned int)game.vocabulary.language.colours[group[1][1]].rgb);
+                 language_swatch_rgb(colours[group[0][0]].rgb),
+                 language_swatch_rgb(colours[group[0][1]].rgb),
+                 language_swatch_rgb(colours[group[1][0]].rgb),
+                 language_swatch_rgb(colours[group[1][1]].rgb));
     }
     snprintf(response, size, "{\"result\":\"ok\",\"prompt\":\"%s\",\"brackets\":%s,\"phase\":\"%s\"}",
              prompt, brackets, phase_names[game.phase]);
@@ -1008,6 +1013,13 @@ static const char* handle_request(char* request, char* response, size_t size)
         if (learned_count() == game.vocabulary.teachable_count)
             return "{\"result\":\"all_learned\"}";
         start_reveal();
+        return admin_reply(response, size);
+    }
+    if (!strcmp(request, "admin_super_tap"))
+    {
+        if (game.phase != COUNT_IN && game.phase != RESPONSE)
+            return "{\"result\":\"wrong_phase\"}";
+        game.super_tap = 1;
         return admin_reply(response, size);
     }
 

@@ -16,7 +16,7 @@ const {values: options} = parseArgs({options: {
 }});
 const base = new URL(options.url);
 const plan = JSON.parse(options.plan);
-assert.ok(["all", "play", "network", "endurance", "traffic"].includes(options.only), "Unknown test group");
+assert.ok(["all", "play", "network", "endurance", "traffic", "admin"].includes(options.only), "Unknown test group");
 assert.ok(Number.isInteger(Number(options.repeats)) && Number(options.repeats) > 0, "Invalid repeat count");
 assert.ok(Number.isInteger(Number(options.traffic)) && Number(options.traffic) >= 0, "Invalid traffic count");
 assert.ok(Number.isInteger(Number(options["offline-ms"])) && Number(options["offline-ms"]) > 0, "Invalid offline duration");
@@ -314,6 +314,40 @@ async function actionButtonsDuringRetry() {
     await phase("result");
 }
 
+async function superTap(attemptPhase) {
+    await teach(2);
+    const admin = await browser.newPage();
+    try {
+        await admin.goto(new URL("/animal_talk_calibration.html", base).href);
+        const button = admin.getByRole("button", {name: "Super tap"});
+        await button.click();
+        await admin.getByText("Start a lesson attempt before using Super tap.", {exact: true}).waitFor();
+
+        await click("#play");
+        await phase("result");
+        const failed = await report();
+        assert.deepEqual([failed.score.matched, failed.score.success, failed.score.super_tap], [0, false, false]);
+
+        await click("#play");
+        const attempt = await phase(attemptPhase);
+        await button.click();
+        await admin.getByText("Super tap accepted. This attempt will succeed when the music ends.", {exact: true}).waitFor();
+        await phase("reward");
+        await phase("reveal");
+        await phase("lobby");
+        const completed = await report();
+        assert.equal(completed.round_id, attempt.attempt);
+        assert.deepEqual([completed.score.matched, completed.score.extra, completed.score.missed], [0, 0, attempt.events.length]);
+        assert.equal(completed.score.success, true);
+        assert.equal(completed.score.super_tap, true);
+        await admin.getByRole("button", {name: "Reload palettes"}).click();
+        await admin.getByText("1 of 1 words learned.").waitFor();
+        return completed.score;
+    } finally {
+        await admin.close();
+    }
+}
+
 try {
     if (["all", "play"].includes(options.only)) {
         for (let count = 2; count <= 6; ++count)
@@ -343,6 +377,10 @@ try {
         await runCase("action retry across temporary network interruption", temporaryOffline);
         await runCase("idle lesson does not poll status", idleStatusRequests);
         await runCase("action buttons wait for a pending retry", actionButtonsDuringRetry);
+    }
+    if (["all", "admin"].includes(options.only)) {
+        await runCase("Super tap during the count-in", () => superTap("count_in"));
+        await runCase("Super tap during the response", () => superTap("response"));
     }
     if (["all", "endurance"].includes(options.only))
         await runCase("repeated demonstration and response", endurance);

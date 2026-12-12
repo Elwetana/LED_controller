@@ -21,7 +21,7 @@ In one terminal, start an isolated test stack. Use a fresh output directory for 
 python3 server.py --web /path/to/LED_programs --output results/baseline --tempo 120
 ```
 
-After the server prints `READY`, run the browser checks in a second terminal. The test exits with status 1 when an assertion fails and still writes the case results. To run only a subset, pass `--only play`, `--only network`, `--only endurance`, or `--only traffic` with `--traffic`.
+After the server prints `READY`, run the browser checks in a second terminal. The test exits with status 1 when an assertion fails and still writes the case results. To run only a subset, pass `--only play`, `--only network`, `--only admin`, `--only endurance`, or `--only traffic` with `--traffic`.
 
 ```sh
 node browser.mjs --output results/baseline/browser-results.json

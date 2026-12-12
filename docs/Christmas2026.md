@@ -331,7 +331,7 @@ The public [vocabulary.ini](../animal_talk/vocabulary.ini) contains the sample p
 
 Use a UTF-8 vocabulary INI. Add a `word` line for each entry. Each line gives its identifier, a WAV path relative to the INI, two palette names, and an optional written gloss for the phones. Colour values use `0xRRGGBB`. To use private content, point the controller service's `ANIMAL_TALK_VOCABULARY` environment variable at the private INI and place its WAV files alongside it. The controller sends only learned entries to the HTTP server.
 
-Vocabulary swatches on the phone use a minimum HSL lightness of 50% and retain the configured hue and saturation. Showing a word on the tree uses the RGB values from the INI.
+Vocabulary swatches and group markers on the phone use a minimum HSL lightness of 50% and retain the configured hue and saturation. The tree uses the RGB values from the INI.
 
 #### Introduction and personal clues
 
@@ -362,7 +362,7 @@ The Animal Talk mode button activates the game and replaces the tree menu with i
 
 After a Teach attempt, the controller plays the existing `sound/level_cleared.wav` or `sound/level_failed.wav`. Before displaying a newly learned sign, it plays two `sound/m3_tick.wav` cues to draw attention to the tree. The bundled pitches and tick cover installs without those older WAVs.
 
-Progress is saved in the controller checkout at `animal_talk/progress`. To place it elsewhere, set `ANIMAL_TALK_PROGRESS` on the controller service. The progress file is local to the vocabulary INI in use. The admin page's **Give a word** button reveals one random unlearned word when the tree is idle. **Reset game** clears the group's progress and restarts the lobby after confirmation.
+Progress is saved in the controller checkout at `animal_talk/progress`. To place it elsewhere, set `ANIMAL_TALK_PROGRESS` on the controller service. The progress file is local to the vocabulary INI in use. The admin page's **Give a word** button reveals one random unlearned word when the tree is idle. **Super tap** marks the active attempt for success during the count-in or response. The attempt plays out, followed by the normal feedback, vocal reward, and word reveal. The score report retains the actual tap results and records the override as `super_tap`. **Reset game** clears the group's progress and restarts the lobby after confirmation.
 
 The unlinked admin page at `/animal_talk_calibration.html` also reads the active rhythm and language palettes from the controller. Start Animal Talk on the tree and open the page directly. The palettes load when the page opens. Press a swatch to light the strip in that colour, or use the custom controls to compare two colours in alternating blocks. The previews use the configured block length, run for five seconds and can be stopped or replaced. Show and Teach are available again once the preview ends. Calibration requests cannot replace a clue, reveal or lesson.
 
