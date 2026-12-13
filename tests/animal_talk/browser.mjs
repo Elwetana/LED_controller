@@ -557,7 +557,7 @@ async function superTap(attemptPhase) {
         await admin.getByText("Super tap accepted. This attempt will succeed when the music ends.", {exact: true}).waitFor();
         await phase("reward");
         await phase("reveal");
-        assert.deepEqual(await learnedWords(), [], "The phones showed the new word before the sign");
+        assert.deepEqual(await learnedWords(), [], "The phones showed the new word before the tree spoke it");
         await players[0].page.getByText("Watch and listen to the tree for your new word.", {exact: true}).waitFor();
         await until("the word appears in the shared vocabulary during the ceremony", async () => (await learnedWords()).length === 1);
         assert.equal((await snapshot()).phase, "reveal");
@@ -687,6 +687,8 @@ async function noDifferentLesson() {
 async function entishSpeech() {
     await join(2, "test");
     assert.deepEqual(await learnedWords(), []);
+    const {page} = players[0];
+    await page.locator("#vocabulary summary").click();
     await click("#show");
     await phase("showing");
     await phase("lobby");
@@ -707,7 +709,33 @@ async function entishSpeech() {
     await phase("showing");
     await phase("lobby");
     assert.deepEqual(await learnedWords(), [word]);
-    return {learned: word};
+
+    const grant = await fetch(new URL("/animal_talk/admin/grant", base), {method: "POST"});
+    const granted = await grant.json();
+    assert.deepEqual([granted.result, granted.phase, granted.learned], ["ok", "reveal", 1]);
+    await phase("lobby");
+    assert.deepEqual(await learnedWords(), ["HOME", "WATER"]);
+
+    const entries = page.locator("#words").getByRole("button");
+    await until("both vocabulary entries are visible", async () => (await entries.count()) === 2);
+    for (const [id, label, sameColour] of [["WATER", "Water (TEAL)", true], ["HOME", "Home (RED + TEAL)", false]]) {
+        const row = page.locator("#words").getByRole("button", {name: label, exact: true});
+        const colours = await row.locator(".swatch").evaluateAll(
+            swatches => swatches.map(swatch => getComputedStyle(swatch).backgroundColor)
+        );
+        assert.equal(colours.length, 2);
+        assert.equal(colours[0] === colours[1], sameColour);
+        assert.equal(await row.getAttribute("type"), "button");
+        await until(label + " can be previewed", () => row.isEnabled());
+        const [response] = await Promise.all([
+            page.waitForResponse(reply => new URL(reply.url()).pathname === "/animal_talk/word/" + id),
+            sameColour ? row.locator(".swatch").first().click() : row.press("Enter")
+        ]);
+        const preview = await response.json();
+        assert.deepEqual([preview.result, preview.phase], ["ok", "word_preview"]);
+        await phase("lobby");
+    }
+    return {learned: await learnedWords()};
 }
 
 async function rewardExcerpts() {
@@ -848,7 +876,7 @@ try {
         await runCase("different lesson requires a compatible alternative", noDifferentLesson);
     }
     if (options.only === "entish") {
-        await runCase("show the same clue before and after learning a word with the Entish ceremony", entishSpeech);
+        await runCase("Entish clues, spoken word reveals and vocabulary row previews", entishSpeech);
     }
     if (options.only === "reward") {
         await runCase("reward bounds and defaults across four lessons", rewardExcerpts);

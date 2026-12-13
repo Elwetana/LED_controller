@@ -181,8 +181,10 @@ def check_entish(folder, settings, trace, samples, issues):
     signs = [event for event in trace if event["type"] == "clue_sign"]
     lights = [event for event in trace if event["type"] == "led"]
     reveals = [event for event in trace if event["type"] == "word_reveal"]
-    if len(signs) != 2 * len(expected) or len(reveals) != 1:
-        issues.append({"unexpected_entish_capture": {"signs": len(signs), "reveals": len(reveals)}})
+    learned = [event for event in trace if event["type"] == "word_learned"]
+    if len(signs) != 2 * len(expected) or len(reveals) != 2 or len(learned) != 2:
+        issues.append({"unexpected_entish_capture": {
+            "signs": len(signs), "reveals": len(reveals), "learned": len(learned)}})
         return
 
     def check_audio(start, end, recorded):
@@ -212,17 +214,18 @@ def check_entish(folder, settings, trace, samples, issues):
                 issues.append({"entish_clue_sign": sign, "show": show + 1})
             previous_end = end
 
-    reveal = reveals[0]
-    name, colours = (home, water)[reveal["word"]]
-    if (not check_audio(reveal["announcement"], reveal["announcement_end"], recording("announcement.wav")) or
-            not silent(reveal["announcement_end"], reveal["sign"]) or
-            not check_audio(reveal["sign"], reveal["gloss"], recording(name)) or
-            not check_audio(reveal["gloss"], reveal["wave"], recording("gloss.wav")) or
-            not sign_at(reveal["sign"], reveal["wave"], colours)):
-        issues.append({"entish_word_reveal": reveal})
-
     spoken = [(sign["start"], sign["speech_end"]) for sign in signs]
-    spoken.append((reveal["announcement"], reveal["wave"]))
+    for reveal, word in zip(reveals, learned):
+        name, colours = (home, water)[reveal["word"]]
+        if (not check_audio(reveal["announcement"], reveal["announcement_end"], recording("announcement.wav")) or
+                not silent(reveal["announcement_end"], reveal["sign"]) or
+                not check_audio(reveal["sign"], reveal["gloss"], recording(name)) or
+                not check_audio(reveal["gloss"], reveal["wave"], recording("gloss.wav")) or
+                not sign_at(reveal["sign"], reveal["wave"], colours)):
+            issues.append({"entish_word_reveal": reveal})
+        if word["word"] != reveal["word"] or not reveal["wave"] <= word["audible"] < reveal["end"]:
+            issues.append({"entish_word_learned_at_wrong_time": word, "reveal": reveal})
+        spoken.append((reveal["announcement"], reveal["wave"]))
     for event in trace:
         if (event["type"] in ("simulated_starvation", "alsa_recovery") and
                 any(start <= event["submitted"] < end for start, end in spoken)):

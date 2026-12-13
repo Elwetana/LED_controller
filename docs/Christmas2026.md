@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.45 — extended musical reward
+**Version:** 0.46 — vocabulary previews and reveal timing
 
 **Date:** 2026-12-13
 
@@ -77,7 +77,7 @@ A mixed pair is displayed as alternating blocks along the LED chain, with both c
 
 **Agreed:** On successful performance, choose one previously unrevealed word, display its sign and speak its meaning. Add the sign and gloss to the vocabulary available to all clients. Use a distinct, calm presentation so the transition from music to language is apparent.
 
-The success cue and musical reward finish before the word ceremony starts. The tree waits 3 seconds, plays the prerecorded “And your word is…” announcement, then waits another 1.5 seconds. The sign appears as its Entish pronunciation begins, and the word becomes available in the shared **Vocabulary**. The Czech gloss follows immediately with the same sign still visible. With Entish disabled, the gloss begins as the sign appears. When the gloss ends, two overlapping waves of brightness travel along the chain for 4 seconds. The alternating colour blocks stay in place. The tree holds the last wave pattern as it fades to darkness over 1 second. Switching sources during the ceremony saves the earned word.
+The success cue and musical reward finish before the word ceremony starts. The tree waits 3 seconds, plays the prerecorded “And your word is…” announcement, then waits another 1.5 seconds. The sign appears as its Entish pronunciation begins. The Czech gloss follows immediately with the same sign still visible. With Entish disabled, the gloss begins as the sign appears. When the gloss finishes playing, the word becomes available in the shared **Vocabulary** and two overlapping waves of brightness travel along the chain for 4 seconds. The alternating colour blocks stay in place. The tree holds the last wave pattern as it fades to darkness over 1 second. If players switch sources before the gloss finishes, the word remains available to reveal in a future lesson.
 
 Set the announcement and timing in `[reveal]` in [vocabulary.ini](../animal_talk/vocabulary.ini). The WAV path is relative to that INI. With `wav` omitted, the ceremony uses the configured pauses and proceeds to the sign in silence. The WAV and the spoken gloss each play for their recorded length. Each timing setting accepts integers from 0 to 60000 milliseconds.
 
@@ -101,7 +101,7 @@ Deploy the whale recordings privately. Public redistribution requires confirming
 
 ### 3.4 Vocabulary reference
 
-**Agreed:** All phones share the same revealed vocabulary, including for someone joining later. The reference shows only learned words, with their visual signs. No automatic translation of the clue or online answer checker.
+**Agreed:** All phones share the same revealed vocabulary, including for someone joining later. Each learned word has two colour swatches, including words with a repeated colour. While the tree is idle, tap a vocabulary entry to display its sign on the tree. No automatic translation of the clue or online answer checker.
 
 **Proposed:** Show two swatches, colour names or stable palette identifiers, and the Czech gloss. For a solid sign show its single-colour equivalent clearly. A replay of an individual sign when idle could help calibrate what the real tree looks like; avoid interrupting active lessons or clue transmissions. Do not rely on exact phone/LED colour matching.
 
@@ -530,3 +530,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.43 | 2026-12-13 | Added optional subdivisions and accented main beats to both lesson count-ins. |
 | 0.44 | 2026-12-13 | Added sequence-based success at 75% timing and kept timing-based success with extra taps. |
 | 0.45 | 2026-12-13 | Added independent reward excerpt boundaries and recorded the private repertoire settings. |
+| 0.46 | 2026-12-13 | Made vocabulary entries tappable, showed both swatches for every word, and added words after the spoken gloss finishes. |

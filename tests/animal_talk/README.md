@@ -70,14 +70,14 @@ Stop the server to flush its captures, then run `python3 analyze.py results/rewa
 
 ## Entish speech
 
-Use the Entish fixture for a clue shown before and after a word is learned. It generates short reference WAVs for a reversed syllable pair and a repeated pair. It also includes silent grouping signs.
+Use the Entish fixture for a clue shown before and after a word is learned. It generates short reference WAVs for a reversed syllable pair and a repeated pair. It also includes silent grouping signs. The browser checks that both vocabulary entries show two swatches and can preview their signs by click or keyboard.
 
 ```sh
 python3 server.py --web /path/to/LED_programs --output results/entish --fixture entish --tempo 120
 node browser.mjs --only entish --output results/entish/browser-results.json
 ```
 
-Stop the server to flush its captures, then run `python3 analyze.py results/entish`. The analyzer compares rendered samples with the fixture WAVs, checks the LED transitions and gaps, verifies that a reveal speaks Entish followed by Czech, and flags playback queue gaps during speech.
+Stop the server to flush its captures, then run `python3 analyze.py results/entish`. The analyzer compares rendered samples with the fixture WAVs, checks the LED transitions and gaps, verifies that a reveal speaks Entish followed by Czech, and flags playback queue gaps during speech. It also checks that both a lesson reward and an admin grant add the word only after the gloss finishes.
 
 ## Faults and audio diagnostics
 
@@ -95,7 +95,7 @@ The network group drops a successful tap reply and verifies that the retry uses 
 
 The feedback group checks that a player sees their original animal answer after joining and refreshing. It tests numbered pads with six players, compares a failed performance across three phones, and verifies the scroll and report lifecycle. A generated report checks rectangle widths and stacking for close, simultaneous and post-excerpt onsets independently of browser delivery jitter.
 
-The admin cases use a generated announcement WAV and a shortened word ceremony. They check that the new word appears in the shared vocabulary when the sign is revealed. The controller trace records the announcement, gloss, wave and fade boundaries as audio frames and samples LED colours during the animation.
+The admin cases use a generated announcement WAV and a shortened word ceremony. They check that the new word appears in the shared vocabulary during the ceremony. The controller trace records the announcement, gloss, wave and fade boundaries as audio frames and samples LED colours during the animation.
 
 | File | What it records |
 |---|---|

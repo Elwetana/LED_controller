@@ -532,6 +532,10 @@ static void learn_word(int word)
     game.vocabulary.words[word].learned = 1;
     ++game.vocabulary_revision;
     record_activity(1);
+#ifdef ANIMAL_TALK_TEST
+    AnimalTalkTest_trace("word_learned", "\"word\":%d,\"audible\":%llu", word,
+                         (unsigned long long)SoundPlayer_audible_frame());
+#endif
 }
 
 static void start_reveal(uint64_t after_frame)
@@ -599,7 +603,8 @@ static int displayed_sign(uint64_t audible)
         if (audible < game.sign_start)
             return -1;
 
-        learn_word(game.sign_word);
+        if (audible >= game.reveal_wave_start)
+            learn_word(game.sign_word);
         if (audible >= game.sign_end)
             game.phase = LOBBY;
         else
@@ -1387,7 +1392,6 @@ static const char* handle_request(char* request, char* response, size_t size)
         if (learned_count() == game.vocabulary.teachable_count)
             return "{\"result\":\"all_learned\"}";
         start_reveal(SoundPlayer_audible_frame());
-        learn_word(game.sign_word);
         return admin_reply(response, size);
     }
     if (!strcmp(request, "admin_super_tap"))
@@ -1693,8 +1697,6 @@ static int AnimalTalk_update(int frame, ws2811_t* strip)
 
 static void AnimalTalk_destruct(void)
 {
-    if (game.phase == REVEAL)
-        learn_word(game.sign_word);
     if (game.reply)
         zmq_close(game.reply);
     if (game.updates)
