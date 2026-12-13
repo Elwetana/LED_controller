@@ -293,6 +293,19 @@ def main():
         check_entish(args.run, settings, trace, samples, report["pcm_issues"])
     if settings.get("fixture") == "reward":
         check_rewards(args.run, settings, trace, samples, report["pcm_issues"])
+    if settings.get("fixture") == "count-in-tail":
+        count_ins = [event for event in trace if event["type"] == "count_in"]
+        if len(count_ins) != 2:
+            report["pcm_issues"].append({"expected_demo_and_attempt": len(count_ins)})
+        else:
+            demo, attempt = count_ins
+            demo_end = demo["backing_start"] + settings["rate"] * 660 // 1000
+            release_end = demo_end + settings["rate"] * 700 // 1000
+            right = samples[1::2]
+            if (not any(right[demo_end:release_end]) or attempt["start"] < release_end or
+                    any(right[attempt["start"]:attempt["backing_start"]])):
+                report["pcm_issues"].append({"demo_release_overlapped_count_in": attempt,
+                                             "expected_release_end": release_end})
     print(json.dumps(report, indent=2))
     recovery = report["alsa_recoveries"]
     starvation = report["simulated_starvations"]

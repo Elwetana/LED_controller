@@ -706,6 +706,10 @@ static const char* vocabulary_reply(void)
 static int prepare_count_in(void)
 {
     uint64_t count_in_start = SoundPlayer_next_frame();
+    uint64_t notes_end = SoundPlayer_notes_end();
+    if (count_in_start < notes_end)
+        count_in_start = notes_end;
+
     int ticks_per_beat = game.round.ticks_per_beat;
     int tick_count = game.round.beats_per_bar * ticks_per_beat;
     uint64_t shortest_spacing = game.round.beat_frames / ticks_per_beat;

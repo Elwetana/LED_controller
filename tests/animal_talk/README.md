@@ -115,6 +115,8 @@ node browser.mjs --only endurance --repeats 1 --output results/subdivided/browse
 
 Stop the server to flush the capture, then run `python3 analyze.py results/subdivided --require-stable-count-in`.
 
+The long-release fixture checks that a count-in started immediately after a demonstration waits for the last note to decay. Start the server with `--fixture count-in-tail --tempo 120`, run the browser with `--only count-in-tail`, then run the PCM analyzer on that capture.
+
 To listen to the submitted mix, import the raw file as stereo 44.1 kHz signed 16-bit PCM in an audio editor. On the Pi or another little-endian host you can also convert it with `ffmpeg -f s16le -ar 44100 -ac 2 -i submitted.pcm submitted.wav`.
 
 ### ALSA on the Raspberry Pi

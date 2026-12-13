@@ -16,7 +16,7 @@ const {values: options} = parseArgs({options: {
 }});
 const base = new URL(options.url);
 const plan = JSON.parse(options.plan);
-const specialFixtures = ["selection", "entish", "scoring", "reward"];
+const specialFixtures = ["selection", "entish", "scoring", "reward", "count-in-tail"];
 assert.ok(["all", "play", "feedback", "network", "endurance", "traffic", "admin", ...specialFixtures].includes(options.only),
           "Unknown test group");
 assert.ok(Number.isInteger(Number(options.repeats)) && Number(options.repeats) > 0, "Invalid repeat count");
@@ -763,6 +763,18 @@ async function rewardExcerpts() {
     return {rounds: 4, words: await learnedWords()};
 }
 
+async function countInAfterRelease() {
+    await teach(2);
+    await click("#demo");
+    await phase("demo");
+    const ready = await phase("ready");
+    assert.ok(ready.pending_notes > 0, "The demonstration release must still be playing");
+    await click("#play");
+    const attempt = await phase("count_in");
+    await phase("result");
+    return {demoExcerptEnd: ready.section_end, attemptBackingStart: attempt.backing_start};
+}
+
 async function playerAnimalHeading() {
     const rawAnswer = "Té  St";
     await join(2, rawAnswer);
@@ -880,6 +892,9 @@ try {
     }
     if (options.only === "reward") {
         await runCase("reward bounds and defaults across four lessons", rewardExcerpts);
+    }
+    if (options.only === "count-in-tail") {
+        await runCase("immediate attempt after a demonstration with a long release", countInAfterRelease);
     }
     if (options.only === "scoring") {
         const late = {5: 150, 7: 150};

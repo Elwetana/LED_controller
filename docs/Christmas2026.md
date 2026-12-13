@@ -351,6 +351,8 @@ Optional `ticks_per_beat` accepts 1 through 4 and defaults to 1. Both the demons
 
 The initial private repertoire settings are 4 ticks per beat for Herbalist, 2 for Blacksmith, and 4 for Beorn. These values can be tuned per round after listening on the tree.
 
+If a previous note is still releasing when a player starts a demonstration or attempt, the count-in begins after that release finishes. Its duration, tick spacing and the score offsets stay the same.
+
 Each round can declare an integer `difficulty` from 1 (easiest) to 5 (hardest). Omitted values default to 1. Older files may still contain `round` in `[animal_talk]`, which no longer controls selection.
 
 ### M3 — Language and integrated activity

@@ -164,6 +164,9 @@ close = BLUE, BLUE
         entries = tuple((number, None, 100, PERFORMANCE_PITCHES) for number in REWARD_FIELDS)
         start_ms = 300
         first_note_ms = 60
+    elif fixture == "count-in-tail":
+        rounds = rounds.replace("release_ms = 40", "release_ms = 700")
+        excerpt_ms = 660
     for number, difficulty, tolerance, notes in entries:
         rounds += ROUND.format(number=number, tempo=tempo, tolerance=tolerance,
                                beats_per_bar=beats_per_bar, start_ms=start_ms, end_ms=start_ms + excerpt_ms)
@@ -179,7 +182,8 @@ close = BLUE, BLUE
     # Distinct left-channel levels mark ticks and the first frame of the backing.
     write_wave(folder / "tick.wav", 35, left=TICK_AMPLITUDE)
     for name, frequency in pitches:
-        write_wave(work / (name + ".wav"), 1100, right=3500, frequency=frequency)
+        write_wave(work / (name + ".wav"), 1800 if fixture == "count-in-tail" else 1100,
+                   right=3500, frequency=frequency)
     recording_ms = 1800 if fixture == "reward" else excerpt_ms
     write_wave(work / "backing.wav", recording_ms, left=BACKING_MARKER, right=750, frequency=131)
     write_wave(work / "vocal.wav", recording_ms, right=1000, frequency=262)
@@ -223,7 +227,7 @@ def main():
     parser.add_argument("--tempo", type=int, default=600, help="fixture count-in BPM (60–600)")
     parser.add_argument("--beats-per-bar", type=int, choices=range(1, 17), default=3)
     parser.add_argument("--ticks-per-beat", type=int, choices=range(1, 5), help="omit for the controller default")
-    parser.add_argument("--fixture", choices=("performance", "selection", "entish", "scoring", "reward"),
+    parser.add_argument("--fixture", choices=("performance", "selection", "entish", "scoring", "reward", "count-in-tail"),
                         default="performance")
     parser.add_argument("--stall-every", type=int, default=0, help="delay every N controller updates")
     parser.add_argument("--stall-ms", type=int, default=0)
