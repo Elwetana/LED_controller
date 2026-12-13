@@ -16,6 +16,8 @@ struct RoundEntry
     struct AnimalTalkRound round;
     int start_ms;
     int end_ms;
+    int reward_start_ms;
+    int reward_end_ms;
     int tolerance_ms;
 };
 
@@ -131,6 +133,7 @@ static struct RoundEntry* get_round(struct RoundReader* reader, int number)
     entry->round.number = number;
     entry->round.reward_backing_gain_percent = entry->round.reward_vocal_gain_percent = -1;
     entry->start_ms = entry->end_ms = entry->tolerance_ms = -1;
+    entry->reward_start_ms = entry->reward_end_ms = -1;
     return entry;
 }
 
@@ -166,6 +169,10 @@ static int read_config(void* user, const char* section, const char* name, const 
         return entry->start_ms < 0 && read_integer(value, 0, INT_MAX, &entry->start_ms);
     if (!strcmp(name, "end_ms"))
         return entry->end_ms < 0 && read_integer(value, 0, INT_MAX, &entry->end_ms);
+    if (!strcmp(name, "reward_start_ms"))
+        return entry->reward_start_ms < 0 && read_integer(value, 0, INT_MAX, &entry->reward_start_ms);
+    if (!strcmp(name, "reward_end_ms"))
+        return entry->reward_end_ms < 0 && read_integer(value, 0, INT_MAX, &entry->reward_end_ms);
     if (!strcmp(name, "tolerance_ms"))
         return entry->tolerance_ms < 0 && read_integer(value, 0, INT_MAX, &entry->tolerance_ms);
     if (!strcmp(name, "difficulty"))
@@ -211,6 +218,15 @@ static int validate_round(struct RoundEntry* entry)
         return 0;
     }
 
+    int reward_start_ms = entry->reward_start_ms < 0 ? entry->start_ms : entry->reward_start_ms;
+    int reward_end_ms = entry->reward_end_ms < 0 ? entry->end_ms : entry->reward_end_ms;
+    if (reward_start_ms >= reward_end_ms)
+    {
+        fprintf(stderr, "Animal Talk config: round.%d requires reward_start_ms (%d) before reward_end_ms (%d)\n",
+                round->number, reward_start_ms, reward_end_ms);
+        return 0;
+    }
+
     if (!round->beats_per_bar)
     {
         fprintf(stderr, "Animal Talk config: round.%d requires beats_per_bar\n", round->number);
@@ -232,6 +248,8 @@ static int validate_round(struct RoundEntry* entry)
         round->reward_vocal_gain_percent = 100;
     round->start_frame = ms_to_frames(entry->start_ms);
     round->end_frame = ms_to_frames(entry->end_ms);
+    round->reward_start_frame = ms_to_frames(reward_start_ms);
+    round->reward_end_frame = ms_to_frames(reward_end_ms);
     round->tolerance_frames = ms_to_frames(entry->tolerance_ms);
     uint64_t duration = round->end_frame - round->start_frame;
     uint64_t previous_end = 0;

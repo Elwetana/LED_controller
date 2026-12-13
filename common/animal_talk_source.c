@@ -401,10 +401,11 @@ static void publish_updates(void)
             publish_player(game.players[i].token, i);
 }
 
-static void schedule_section(int cue_count, uint64_t backing_start, uint64_t backing_end, int backing_gain_percent)
+static void schedule_section(int cue_count, uint64_t backing_start, uint64_t backing_end,
+                             uint64_t backing_offset, int backing_gain_percent)
 {
     game.backing_cue = (struct SoundPlayerCue){
-        game.backing, backing_start, backing_end, 0, game.round.start_frame, 0, backing_gain_percent
+        game.backing, backing_start, backing_end, 0, backing_offset, 0, backing_gain_percent
     };
     SoundPlayer_schedule(SOUND_BACKING, &game.backing_cue, backing_end > backing_start ? 1 : 0);
     SoundPlayer_schedule(SOUND_EFFECT, game.cues, cue_count);
@@ -505,7 +506,7 @@ static void start_show(const struct AnimalTalkClue* clue)
                              (unsigned long long)end);
 #endif
     }
-    schedule_section(cue_count, 0, 0, 100);
+    schedule_section(cue_count, 0, 0, 0, 100);
     if (cue_count)
         SoundPlayer_buffer_through(end);
     game.phase = SHOWING;
@@ -515,7 +516,7 @@ static void start_show(const struct AnimalTalkClue* clue)
 
 static void start_intro(void)
 {
-    schedule_section(0, 0, 0, 100);
+    schedule_section(0, 0, 0, 0, 100);
     uint64_t start = SoundPlayer_next_frame();
     game.section_end = add_effect(0, game.intro_sound, start);
     SoundPlayer_schedule(SOUND_EFFECT, game.cues, 1);
@@ -541,7 +542,7 @@ static void start_reveal(uint64_t after_frame)
 
     game.sign_word = word;
     game.phase = REVEAL;
-    schedule_section(0, 0, 0, 100);
+    schedule_section(0, 0, 0, 0, 100);
 
     const struct AnimalTalkReveal* reveal = &game.vocabulary.reveal;
     uint64_t announcement_start = after_frame + display_frames(reveal->announcement_wait_ms);
@@ -583,7 +584,7 @@ static const char* show_learned_word(const char* name)
     if (word < 0 || !game.vocabulary.words[word].learned)
         return "{\"result\":\"word_not_learned\"}";
 
-    schedule_section(0, 0, 0, 100);
+    schedule_section(0, 0, 0, 0, 100);
     game.sign_word = word;
     game.sign_start = SoundPlayer_next_frame();
     game.sign_end = game.sign_start + display_frames(game.vocabulary.sign_ms);
@@ -746,7 +747,7 @@ static int start_demo(void)
             return 0;
         }
     }
-    schedule_section(tick_count, game.backing_start, game.section_end, 100);
+    schedule_section(tick_count, game.backing_start, game.section_end, game.round.start_frame, 100);
     SoundPlayer_buffer_through(game.section_end);
     game.phase = DEMONSTRATION;
     return 1;
@@ -778,7 +779,7 @@ static void start_response(void)
     int tick_count = prepare_count_in();
     game.round_id = animal_talk_source.current_time;
     reset_attempt();
-    schedule_section(tick_count, game.backing_start, game.section_end, 100);
+    schedule_section(tick_count, game.backing_start, game.section_end, game.round.start_frame, 100);
     // Drop back to the interactive buffer before the first eligible tap.
     uint64_t first_note = game.backing_start + game.round.notes[0].offset_frames;
     uint64_t first_eligible = first_note > game.round.tolerance_frames ? first_note - game.round.tolerance_frames : 0;
@@ -802,14 +803,19 @@ static void start_feedback(int success)
     if (success)
     {
         uint64_t reward_start = game.feedback_end;
-        game.section_end = reward_start + (game.round.end_frame - game.round.start_frame);
+        uint64_t reward_offset = game.round.reward_start_frame;
+        game.section_end = reward_start + (game.round.reward_end_frame - reward_offset);
         game.cues[1] = (struct SoundPlayerCue){
-            game.vocal, reward_start, game.section_end, 0, game.round.start_frame, 0, game.round.reward_vocal_gain_percent
+            game.vocal, reward_start, game.section_end, 0, reward_offset, 0, game.round.reward_vocal_gain_percent
         };
-        schedule_section(2, reward_start, game.section_end, game.round.reward_backing_gain_percent);
+        schedule_section(2, reward_start, game.section_end, reward_offset, game.round.reward_backing_gain_percent);
+#ifdef ANIMAL_TALK_TEST
+        AnimalTalkTest_trace("reward_audio", "\"round\":%d,\"start\":%llu,\"end\":%llu", game.round.number,
+                             (unsigned long long)reward_start, (unsigned long long)game.section_end);
+#endif
     }
     else
-        schedule_section(1, 0, 0, 100);
+        schedule_section(1, 0, 0, 0, 100);
 
     int completed = success && AnimalTalk_complete_round(&game.progress, game.round.number);
     record_activity(completed);
@@ -1068,7 +1074,7 @@ static void end_lesson(void)
                  (unsigned long long)game.round_id);
     else
         game.round_id = 0;
-    schedule_section(0, 0, 0, 100);
+    schedule_section(0, 0, 0, 0, 100);
     SoundPlayer_clear_notes();
     game.lesson = (struct AnimalTalkLesson){0};
     game.super_tap = 0;
@@ -1203,7 +1209,7 @@ static int start_lesson(int round, int count)
     game.round_id = 0;
     game.backing = game.backings[round];
     game.vocal = game.vocals[round];
-    schedule_section(0, 0, 0, 100);
+    schedule_section(0, 0, 0, 0, 100);
     SoundPlayer_clear_notes();
     game.phase = LESSON;
     game.players_changed = 1;
@@ -1291,7 +1297,7 @@ static const char* preview_colours(char* colours)
     game.calibration_first = (ws2811_led_t)strtoul(colours, NULL, 16);
     game.calibration_second = (ws2811_led_t)strtoul(colours + 7, NULL, 16);
     game.calibration_end = animal_talk_source.current_time + (uint64_t)CALIBRATION_MS * 1000000;
-    schedule_section(0, 0, 0, 100);
+    schedule_section(0, 0, 0, 0, 100);
     game.phase = CALIBRATION;
     return "{\"result\":\"ok\"}";
 }
@@ -1768,10 +1774,17 @@ static int load_assets(void)
             fprintf(stderr, "Animal Talk config: round.%d excerpt exceeds %s\n", round->number, round->backing);
             return 0;
         }
-        game.vocals[index] = SoundPlayer_load_clip(round->vocal);
-        if (SoundPlayer_clip_frames(game.vocals[index]) < round->end_frame)
+        if (SoundPlayer_clip_frames(game.backings[index]) < round->reward_end_frame)
         {
-            fprintf(stderr, "Animal Talk config: round.%d excerpt exceeds %s\n", round->number, round->vocal);
+            fprintf(stderr, "Animal Talk config: round.%d reward_end_ms exceeds backing WAV %s\n",
+                    round->number, round->backing);
+            return 0;
+        }
+        game.vocals[index] = SoundPlayer_load_clip(round->vocal);
+        if (SoundPlayer_clip_frames(game.vocals[index]) < round->reward_end_frame)
+        {
+            fprintf(stderr, "Animal Talk config: round.%d reward_end_ms exceeds vocal WAV %s\n",
+                    round->number, round->vocal);
             return 0;
         }
         for (int i = 0; i < round->note_count; ++i)

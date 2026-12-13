@@ -57,6 +57,17 @@ python3 server.py --web /path/to/LED_programs --output results/scoring --fixture
 node browser.mjs --only scoring --output results/scoring/browser-results.json
 ```
 
+## Reward excerpts
+
+The reward fixture runs four lessons with both boundaries set, each boundary set alone, and both omitted. The browser checks that the original notes still score and that the vocabulary updates only after the reward. The PCM analyzer checks the original lesson excerpt, both aligned reward stems with independent gains, and the silence before the reveal announcement.
+
+```sh
+python3 server.py --web /path/to/LED_programs --output results/reward --fixture reward --tempo 120
+node browser.mjs --only reward --output results/reward/browser-results.json
+```
+
+Stop the server to flush its captures, then run `python3 analyze.py results/reward --require-stable-count-in`.
+
 ## Entish speech
 
 Use the Entish fixture for a clue shown before and after a word is learned. It generates short reference WAVs for a reversed syllable pair and a repeated pair. It also includes silent grouping signs.

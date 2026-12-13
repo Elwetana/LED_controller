@@ -40,6 +40,8 @@ struct AnimalTalkRound
     int reward_vocal_gain_percent;
     uint64_t start_frame;
     uint64_t end_frame;
+    uint64_t reward_start_frame;
+    uint64_t reward_end_frame;
     uint64_t tolerance_frames;
     uint64_t beat_frames;
     int beats_per_bar;

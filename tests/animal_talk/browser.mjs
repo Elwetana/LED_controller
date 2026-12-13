@@ -16,7 +16,8 @@ const {values: options} = parseArgs({options: {
 }});
 const base = new URL(options.url);
 const plan = JSON.parse(options.plan);
-assert.ok(["all", "play", "feedback", "network", "endurance", "traffic", "admin", "selection", "entish", "scoring"].includes(options.only),
+const specialFixtures = ["selection", "entish", "scoring", "reward"];
+assert.ok(["all", "play", "feedback", "network", "endurance", "traffic", "admin", ...specialFixtures].includes(options.only),
           "Unknown test group");
 assert.ok(Number.isInteger(Number(options.repeats)) && Number(options.repeats) > 0, "Invalid repeat count");
 assert.ok(Number.isInteger(Number(options.traffic)) && Number(options.traffic) >= 0, "Invalid traffic count");
@@ -49,7 +50,7 @@ const phase = name => until(name, async () => {
 
 const settings = await (await fetch(new URL("/__animal_talk_test__/settings", base))).json();
 assert.equal(settings.result, "ok", "Start the test-only server first");
-const fixture = ["selection", "entish", "scoring"].includes(options.only) ? options.only : "performance";
+const fixture = specialFixtures.includes(options.only) ? options.only : "performance";
 assert.equal(settings.fixture ?? "performance", fixture, `This browser test group needs server.py --fixture ${fixture}`);
 results.settings = settings;
 const framesPerMs = settings.rate * settings.speed / 1000;
@@ -709,6 +710,31 @@ async function entishSpeech() {
     return {learned: word};
 }
 
+async function rewardExcerpts() {
+    let lesson = await teach(2);
+    for (let round = 1; round <= 4; ++round) {
+        assert.equal(lesson.round, round);
+        const words = await learnedWords();
+        await click("#demo");
+        await phase("demo");
+        await phase("ready");
+        const {result} = await playPerformance();
+        assert.equal(result.config_round, round);
+        assert.equal(result.score.matched, lesson.events.length);
+        assert.equal(result.score.success, true);
+        await phase("reward");
+        assert.deepEqual(await learnedWords(), words, "The reward revealed the word early");
+        await phase("reveal");
+        await phase("lobby");
+        assert.equal((await learnedWords()).length, round);
+        if (round < 4) {
+            await click("#teach");
+            lesson = await phase("lesson");
+        }
+    }
+    return {rounds: 4, words: await learnedWords()};
+}
+
 async function playerAnimalHeading() {
     const rawAnswer = "Té  St";
     await join(2, rawAnswer);
@@ -823,6 +849,9 @@ try {
     }
     if (options.only === "entish") {
         await runCase("show the same clue before and after learning a word with the Entish ceremony", entishSpeech);
+    }
+    if (options.only === "reward") {
+        await runCase("reward bounds and defaults across four lessons", rewardExcerpts);
     }
     if (options.only === "scoring") {
         const late = {5: 150, 7: 150};

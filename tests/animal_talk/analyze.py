@@ -160,15 +160,17 @@ def summarize(settings, trace, samples):
     }
 
 
+def read_recording(folder, name):
+    with wave.open(str(folder / "fixtures" / name), "rb") as wav:
+        return array.array("h", wav.readframes(wav.getnframes()))
+
+
 def check_entish(folder, settings, trace, samples, issues):
     def frames(ms):
         return (ms * settings["rate"] + 500) // 1000
 
     def recording(name):
-        if not name:
-            return array.array("h")
-        with wave.open(str(folder / "fixtures" / name), "rb") as wav:
-            return array.array("h", wav.readframes(wav.getnframes()))
+        return read_recording(folder, name) if name else array.array("h")
 
     red, teal, blue = 0x420000, 0x002040, 0x000042
     open_group = (None, (red, red))
@@ -227,6 +229,55 @@ def check_entish(folder, settings, trace, samples, issues):
             issues.append({"entish_playback_queue_gap": event})
 
 
+def check_rewards(folder, settings, trace, samples, issues):
+    def frames(ms):
+        return (ms * settings["rate"] + 500) // 1000
+
+    rewards = [event for event in trace if event["type"] == "reward_audio"]
+    reveals = [event for event in trace if event["type"] == "word_reveal"]
+    reveal_phases = [event for event in trace if event["type"] == "phase" and event["phase"] == "reveal"]
+    count_ins = [event for event in trace if event["type"] == "count_in"]
+    if (len(rewards), len(reveals), len(reveal_phases), len(count_ins)) != (4, 4, 4, 8):
+        issues.append({"unexpected_reward_capture": {
+            "rewards": len(rewards), "reveals": len(reveals), "count_ins": len(count_ins)}})
+        return
+
+    backing = read_recording(folder, "backing.wav")
+    vocal = read_recording(folder, "vocal.wav")
+    announcement = read_recording(folder, "announcement.wav")
+    lesson_frames = frames(1060) - frames(300)
+    for event in count_ins:
+        start = event["backing_start"]
+        end = start + lesson_frames
+        # Both recordings vary on the right channel. The backing alone is audible before the first note.
+        first_note = frames(60)
+        if (samples[2 * start:2 * (start + first_note)] != backing[2 * frames(300):2 * (frames(300) + first_note)] or
+                samples[2 * start:2 * (end + 1):2] != backing[2 * frames(300):2 * frames(1060):2] + array.array("h", [0])):
+            issues.append({"lesson_excerpt_changed": event})
+
+    expected = [(100, 1660, 60, 125), (100, 1060, 100, 100),
+                (300, 1660, 100, 100), (300, 1060, 100, 100)]
+    for index, (start_ms, end_ms, backing_gain, vocal_gain) in enumerate(expected):
+        reward, reveal = rewards[index], reveals[index]
+        start, end = reward["start"], reward["end"]
+        source_start, source_end = frames(start_ms), frames(end_ms)
+        mix = array.array("h")
+        for frame in range(source_start, source_end):
+            remaining = source_end - frame
+            for sample in (2 * frame, 2 * frame + 1):
+                sung = vocal[sample]
+                if remaining <= 64:
+                    sung = int(sung * (remaining - 1) / 64)
+                mix.append(int(backing[sample] * backing_gain / 100) + int(sung * vocal_gain / 100))
+        if reward["round"] != index + 1 or end - start != source_end - source_start or samples[2 * start:2 * end] != mix:
+            issues.append({"wrong_reward_excerpt_or_mix": reward})
+        if (reveal["after"] != end or reveal_phases[index]["audible"] < end or
+                reveal["announcement"] != end + frames(400) or
+                any(samples[2 * end:2 * reveal["announcement"]]) or
+                samples[2 * reveal["announcement"]:2 * reveal["announcement_end"]] != announcement):
+            issues.append({"wrong_reward_reveal_boundary": {"reward": reward, "reveal": reveal}})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path, help="directory from server.py after it has stopped")
@@ -237,6 +288,8 @@ def main():
     report = summarize(settings, trace, samples)
     if settings.get("fixture") == "entish":
         check_entish(args.run, settings, trace, samples, report["pcm_issues"])
+    if settings.get("fixture") == "reward":
+        check_rewards(args.run, settings, trace, samples, report["pcm_issues"])
     print(json.dumps(report, indent=2))
     recovery = report["alsa_recoveries"]
     starvation = report["simulated_starvations"]

@@ -41,8 +41,8 @@ ROUND = """
 [round.{number}]
 backing = backing.wav
 vocal = vocal.wav
-start_ms = 0
-end_ms = {excerpt_ms}
+start_ms = {start_ms}
+end_ms = {end_ms}
 bpm = {tempo}
 beats_per_bar = {beats_per_bar}
 tolerance_ms = {tolerance}
@@ -57,6 +57,13 @@ SELECTION_ROUNDS = (
     (10, None, 70, ("C5", "E5", "E5", "C5")),
     (30, 2, 85, ("E5", "G5", "E5", "G5")),
 )
+REWARD_FIELDS = {
+    1: "reward_start_ms = 100\nreward_end_ms = 1660\n"
+       "reward_backing_gain_percent = 60\nreward_vocal_gain_percent = 125\n",
+    2: "reward_start_ms = 100\n",
+    3: "reward_end_ms = 1660\n",
+    4: "",
+}
 
 VOCABULARY = """[display]
 block_length = 4
@@ -116,14 +123,13 @@ def create_fixtures(work, tempo, fixture, beats_per_bar=3, ticks_per_beat=None):
     folder.mkdir(parents=True)
     rounds = ROUND_HEADER.format(preferred=90 if fixture == "selection" else 1)
     entries = ((1, None, 100, PERFORMANCE_PITCHES),)
+    start_ms = 0
     excerpt_ms = 760
     step_ms = 120
     first_note_ms = 0
     vocabulary = VOCABULARY
     pitches = [("c", 523), ("e", 659), ("g", 784)]
-    if fixture == "selection":
-        rounds += "D5 = d.wav\nF5 = f.wav\n"
-        entries = SELECTION_ROUNDS
+    if fixture in ("selection", "reward"):
         vocabulary = vocabulary.replace("[vocabulary]", "BLUE = 0x000042\nGREEN = 0x004200\n\n[vocabulary]")
         vocabulary = vocabulary.replace("[clues]", """word = SKY, gloss.wav, BLUE, BLUE, Sky
 word = LEAF, gloss.wav, GREEN, GREEN, Leaf
@@ -131,6 +137,9 @@ word = SEA, gloss.wav, BLUE, GREEN, Sea
 word = ROCK, gloss.wav, RED, BLUE, Rock
 
 [clues]""").replace("words = HOME", "words = HOME SKY LEAF SEA ROCK")
+    if fixture == "selection":
+        rounds += "D5 = d.wav\nF5 = f.wav\n"
+        entries = SELECTION_ROUNDS
         pitches.extend([("d", 587), ("f", 698)])
     elif fixture == "entish":
         vocabulary = ENTISH + vocabulary.replace("[vocabulary]", "BLUE = 0x000042\n\n[vocabulary]")
@@ -151,13 +160,19 @@ close = BLUE, BLUE
         excerpt_ms = 2200
         step_ms = 250
         first_note_ms = 180
+    elif fixture == "reward":
+        entries = tuple((number, None, 100, PERFORMANCE_PITCHES) for number in REWARD_FIELDS)
+        start_ms = 300
+        first_note_ms = 60
     for number, difficulty, tolerance, notes in entries:
         rounds += ROUND.format(number=number, tempo=tempo, tolerance=tolerance,
-                               beats_per_bar=beats_per_bar, excerpt_ms=excerpt_ms)
+                               beats_per_bar=beats_per_bar, start_ms=start_ms, end_ms=start_ms + excerpt_ms)
         if ticks_per_beat is not None:
             rounds += f"ticks_per_beat = {ticks_per_beat}\n"
         if difficulty is not None:
             rounds += f"difficulty = {difficulty}\n"
+        if fixture == "reward":
+            rounds += REWARD_FIELDS[number]
         rounds += "".join(f"note = {pitch}, {first_note_ms + i * step_ms}, 60\n" for i, pitch in enumerate(notes))
     (work / "rounds.ini").write_text(rounds, encoding="utf-8")
     (work / "vocabulary.ini").write_text(vocabulary, encoding="utf-8")
@@ -165,8 +180,9 @@ close = BLUE, BLUE
     write_wave(folder / "tick.wav", 35, left=TICK_AMPLITUDE)
     for name, frequency in pitches:
         write_wave(work / (name + ".wav"), 1100, right=3500, frequency=frequency)
-    write_wave(work / "backing.wav", excerpt_ms, left=BACKING_MARKER, right=750, frequency=131)
-    write_wave(work / "vocal.wav", excerpt_ms, right=1000, frequency=262)
+    recording_ms = 1800 if fixture == "reward" else excerpt_ms
+    write_wave(work / "backing.wav", recording_ms, left=BACKING_MARKER, right=750, frequency=131)
+    write_wave(work / "vocal.wav", recording_ms, right=1000, frequency=262)
     write_wave(work / "announcement.wav", 70, right=1800, frequency=350)
     write_wave(work / "gloss.wav", 50, right=2500, frequency=410)
     for name, frequency in (("level_cleared", 600), ("level_failed", 200)):
@@ -207,7 +223,8 @@ def main():
     parser.add_argument("--tempo", type=int, default=600, help="fixture count-in BPM (60–600)")
     parser.add_argument("--beats-per-bar", type=int, choices=range(1, 17), default=3)
     parser.add_argument("--ticks-per-beat", type=int, choices=range(1, 5), help="omit for the controller default")
-    parser.add_argument("--fixture", choices=("performance", "selection", "entish", "scoring"), default="performance")
+    parser.add_argument("--fixture", choices=("performance", "selection", "entish", "scoring", "reward"),
+                        default="performance")
     parser.add_argument("--stall-every", type=int, default=0, help="delay every N controller updates")
     parser.add_argument("--stall-ms", type=int, default=0)
     args = parser.parse_args()

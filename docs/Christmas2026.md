@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.44 — timing and sequence success
+**Version:** 0.45 — extended musical reward
 
 **Date:** 2026-12-13
 
@@ -213,7 +213,7 @@ Visual Studio remains the owner's IDE. The current local checkouts, current Pi m
 
 ### 6.3 Audio assets and playback
 
-**Agreed approach:** Prepare the score, lead samples and recordings offline. On the Pi, schedule and mix the recordings and note samples. The controller uses the same excerpt in the demonstration, the reply and the success reward.
+**Agreed approach:** Prepare the score, lead samples and recordings offline. On the Pi, schedule and mix the recordings and note samples. The demonstration and reply share the lesson excerpt. The success reward can use a separate excerpt.
 
 **Proposed challenge package:**
 
@@ -222,7 +222,7 @@ Visual Studio remains the owner's IDE. The current local checkouts, current Pi m
 | `backing.wav` | Accompaniment without lead |
 | `vocal.wav` | Isolated original singing, aligned to the backing WAV and used during the reward |
 | Note sample library | One sustained, preprocessed PCM recording per pitch in the common lead timbre, reusable at different tempos and note durations; attack/release applied at runtime |
-| Score/round configuration | Lead pitch, onset, duration, tempo/count-in, aligned backing and vocal WAVs, and common excerpt boundaries in `animal_talk/rounds.ini` |
+| Score/round configuration | Lead pitch, onset, duration, tempo/count-in, aligned backing and vocal WAVs, and excerpt boundaries for the lesson and reward in `animal_talk/rounds.ini` |
 | Voice/cue samples | Success/transition sounds and spoken vocabulary meanings, with secret content kept private |
 
 Use one timeline for the score and both stems. MIDI and scores can provide lead pitch, onset and duration. The actual backing recording is authoritative for alignment. Validate the tempo map and initial offset against the recordings. In one trial the score and recording used 102 BPM while the MIDI export used 100 BPM, so the MIDI timing was adjusted to fit the backing. Correct transcription or alignment errors before extracting lesson excerpts. Define format, time units, sample rates, channel layout and headroom against the actual audio subsystem. At 44.1 kHz stereo 16-bit PCM, 10 seconds is about 1.76 MB.
@@ -256,13 +256,32 @@ The tap reply includes `audio_scheduled` alongside the scoring result. A rejecte
 
 #### 6.3.2 Vocal reward
 
-Each round declares a `backing` WAV and a `vocal` WAV. Relative paths start in the directory containing `rounds.ini`. Both files use the same timeline and must cover the round's `start_ms` through `end_ms` excerpt. Multiple rounds can share the same pair of recordings. The `[instrument]` section sets `attack_ms`, `decay_ms`, `sustain_percent`, `release_ms` and `gain_percent`.
+Each round declares a `backing` WAV and a `vocal` WAV. Relative paths start in the directory containing `rounds.ini`. Both files use the same timeline. The backing must cover the lesson excerpt from `start_ms` to `end_ms`, and both stems must cover the reward excerpt. Multiple rounds can share the same pair of recordings. The `[instrument]` section sets `attack_ms`, `decay_ms`, `sustain_percent`, `release_ms` and `gain_percent`.
 
 The bundled configuration uses original synthetic placeholders for the note bank and vocal stem. Set `ANIMAL_TALK_ROUNDS` on the controller service to use a private rounds INI with the production stems and choir clips.
 
 The demonstration combines the backing and the scored Dave Choir notes. In the reply the backing accompanies notes triggered by the players. On success, the controller plays the two recorded stems from the same source offset and on the same output frame, after the success jingle and before the word reveal. The reward playback has no generated choir notes or scoring.
 
+Set `reward_start_ms` and `reward_end_ms` to select the reward excerpt. Each omitted boundary uses its corresponding lesson value. The boundaries are nonnegative integers in milliseconds on the source recordings, and the end must be strictly after the start. Note offsets, count-in and scoring still use the lesson excerpt. The word revelation ceremony's first pause begins at the audible end of the reward.
+
 A round can set `reward_backing_gain_percent` and `reward_vocal_gain_percent` to balance the two stems during the reward. Both are integers from 0 to 400 and default to 100. Use 0 to mute a stem and values above 100 to boost it. For example, backing at 70 and vocal at 100 lowers the backing by about 3 dB relative to the vocal. The gain applies only during the reward.
+
+The private repertoire uses these reward excerpts.
+
+| Round | Lesson | `reward_start_ms` | `reward_end_ms` |
+|---|---|---:|---:|
+| 1 | Herbalist 2 | 12000 | 25000 |
+| 2 | Blacksmith 1 | 1765 | 16471 |
+| 3 | Herbalist 4 | 15000 | 25000 |
+| 4 | Blacksmith 2 | 1765 | 16471 |
+| 5 | Herbalist 1 | 6000 | 15000 |
+| 6 | Blacksmith 3 | 1765 | 16471 |
+| 7 | Herbalist 3 | 15000 | 25000 |
+| 8 | Blacksmith 4 | 1765 | 16471 |
+| 9 | Beorn 1 | 2000 | 14500 |
+| 10 | Beorn 2 | 2000 | 14500 |
+| 11 | Beorn 3 | 26000 | 42500 |
+| 12 | Beorn 4 | 30000 | 42500 |
 
 ### 6.4 Timing model
 
@@ -510,3 +529,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.42 | 2026-12-12 | Displayed the joined animal answer and let timeline rectangles narrow before stacking. |
 | 0.43 | 2026-12-13 | Added optional subdivisions and accented main beats to both lesson count-ins. |
 | 0.44 | 2026-12-13 | Added sequence-based success at 75% timing and kept timing-based success with extra taps. |
+| 0.45 | 2026-12-13 | Added independent reward excerpt boundaries and recorded the private repertoire settings. |
