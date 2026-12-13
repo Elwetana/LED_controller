@@ -9,6 +9,11 @@
 #if defined(__linux__) && !(defined(ANIMAL_TALK_TEST) && defined(ANIMAL_TALK_TEST_SIMULATED))
 #define SOUND_PLAYER_ALSA
 #include <alsa/asoundlib.h>
+#include <poll.h>
+#include <stddef.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 #endif
 
 #include "sound_player.h"
@@ -88,6 +93,37 @@ static struct
 static void render_audio(int16_t* output, int frames);
 static void remember_effects(uint64_t first, int frames);
 
+#ifdef SOUND_PLAYER_ALSA
+static int game_socket = -1;
+
+/* Keep the abstract name bound even when the optional player is down.
+ * A restarted player can detect the game until ALSA closes or we exit. */
+static void request_game_audio(void)
+{
+    const struct sockaddr_un game = { .sun_family = AF_UNIX, .sun_path = "\0led-controller.game" };
+    const struct sockaddr_un player = { .sun_family = AF_UNIX, .sun_path = "\0led-controller.spotify" };
+    game_socket = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (game_socket < 0)
+        return;
+    if (bind(game_socket, (const struct sockaddr*)&game,
+             offsetof(struct sockaddr_un, sun_path) + sizeof("led-controller.game")) < 0)
+    {
+        perror("SoundPlayer game socket");
+        close(game_socket);
+        game_socket = -1;
+        return;
+    }
+    if (connect(game_socket, (const struct sockaddr*)&player,
+                offsetof(struct sockaddr_un, sun_path) + sizeof("led-controller.spotify")) < 0)
+        return;
+
+    struct pollfd ready = { .fd = game_socket, .events = POLLIN };
+    char reply;
+    if (poll(&ready, 1, 2000) <= 0 || read(game_socket, &reply, 1) != 1 || reply != 'R')
+        fprintf(stderr, "SoundPlayer handoff unconfirmed, trying ALSA directly\n");
+}
+#endif
+
 static void close_playback(void)
 {
 #ifdef SOUND_PLAYER_ALSA
@@ -95,6 +131,11 @@ static void close_playback(void)
     {
         snd_pcm_drop(playback.handle);
         snd_pcm_close(playback.handle);
+    }
+    if (game_socket >= 0)
+    {
+        close(game_socket);
+        game_socket = -1;
     }
 #endif
     free(playback.buffer);
@@ -113,11 +154,22 @@ int SoundPlayer_init(const char* device, uint64_t now_ns, unsigned int buffer_ms
     int capacity = SOUND_PLAYER_SAMPLE_RATE * buffer_ms / 1000;
 #ifdef SOUND_PLAYER_ALSA
     const char* pcm_name = device ? device : "default:CARD=sndrpihifiberry";
-    int error = snd_pcm_open(&playback.handle, pcm_name, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK);
+    if (strstr(pcm_name, "CARD=sndrpihifiberry"))
+        request_game_audio();
+    int error;
+    for (int attempt = 0; ; ++attempt)
+    {
+        error = snd_pcm_open(&playback.handle, pcm_name, SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK);
+        /* Chromium's audio worker may outlive its launcher briefly. */
+        if (error != -EBUSY || game_socket < 0 || attempt == 25)
+            break;
+        usleep(10000);
+    }
     if (error < 0)
     {
         playback.handle = NULL;
         fprintf(stderr, "SoundPlayer open %s: %s\n", pcm_name, snd_strerror(error));
+        close_playback();
         return 0;
     }
 
