@@ -30,8 +30,8 @@
 
 enum
 {
-    MAX_EFFECT_CUES = (int)ANIMAL_TALK_MAX_SIGNS > (int)ANIMAL_TALK_MAX_BEATS_PER_BAR ?
-                      ANIMAL_TALK_MAX_SIGNS : ANIMAL_TALK_MAX_BEATS_PER_BAR,
+    MAX_COUNT_IN_TICKS = ANIMAL_TALK_MAX_BEATS_PER_BAR * ANIMAL_TALK_MAX_TICKS_PER_BEAT,
+    MAX_EFFECT_CUES = (int)ANIMAL_TALK_MAX_SIGNS > MAX_COUNT_IN_TICKS ? ANIMAL_TALK_MAX_SIGNS : MAX_COUNT_IN_TICKS,
     FEEDBACK_DELAY_MS = 500,
     RETRY_TOLERANCE_DIVISOR = 40, /* A 2.5% increase. */
     PLAYER_COUNT = ANIMAL_TALK_MAX_PLAYERS,
@@ -697,24 +697,31 @@ static const char* vocabulary_reply(void)
     return reply;
 }
 
-static void prepare_count_in(void)
+static int prepare_count_in(void)
 {
     uint64_t count_in_start = SoundPlayer_next_frame();
-    uint64_t tick_frames = game.round.beat_frames < TICK_FRAMES ? game.round.beat_frames : TICK_FRAMES;
-    for (int i = 0; i < game.round.beats_per_bar; ++i)
+    int ticks_per_beat = game.round.ticks_per_beat;
+    int tick_count = game.round.beats_per_bar * ticks_per_beat;
+    uint64_t shortest_spacing = game.round.beat_frames / ticks_per_beat;
+    uint64_t tick_frames = shortest_spacing < TICK_FRAMES ? shortest_spacing : TICK_FRAMES;
+    for (int i = 0; i < tick_count; ++i)
     {
-        uint64_t start = count_in_start + i * game.round.beat_frames;
-        game.cues[i] = (struct SoundPlayerCue){game.tick, start, start + tick_frames, 0, 0, 0, 100};
+        // Round each tick relative to the start so the main beats stay on their original frames.
+        uint64_t offset = (i * game.round.beat_frames + ticks_per_beat / 2) / ticks_per_beat;
+        uint64_t start = count_in_start + offset;
+        int gain = i % ticks_per_beat == 0 ? 100 : 50;
+        game.cues[i] = (struct SoundPlayerCue){game.tick, start, start + tick_frames, 0, 0, 0, gain};
     }
     game.backing_start = count_in_start + game.round.beats_per_bar * game.round.beat_frames;
     game.section_end = game.backing_start + (game.round.end_frame - game.round.start_frame);
 #ifdef ANIMAL_TALK_TEST
     AnimalTalkTest_trace("count_in", "\"start\":%llu,\"backing_start\":%llu,\"beat_frames\":%llu,"
-                         "\"tick_frames\":%llu,\"ticks\":%d,\"round\":%d",
+                         "\"tick_frames\":%llu,\"ticks\":%d,\"ticks_per_beat\":%d,\"round\":%d",
                          (unsigned long long)count_in_start, (unsigned long long)game.backing_start,
                          (unsigned long long)game.round.beat_frames, (unsigned long long)tick_frames,
-                         game.round.beats_per_bar, game.round.number);
+                         tick_count, ticks_per_beat, game.round.number);
 #endif
+    return tick_count;
 }
 
 #ifdef ANIMAL_TALK_TEST
@@ -727,7 +734,7 @@ static struct
 
 static int start_demo(void)
 {
-    prepare_count_in();
+    int tick_count = prepare_count_in();
     for (int i = 0; i < game.round.note_count; ++i)
     {
         const struct AnimalTalkNote* note = &game.round.notes[i];
@@ -739,7 +746,7 @@ static int start_demo(void)
             return 0;
         }
     }
-    schedule_section(game.round.beats_per_bar, game.backing_start, game.section_end, 100);
+    schedule_section(tick_count, game.backing_start, game.section_end, 100);
     SoundPlayer_buffer_through(game.section_end);
     game.phase = DEMONSTRATION;
     return 1;
@@ -768,10 +775,10 @@ static void reset_attempt(void)
 
 static void start_response(void)
 {
-    prepare_count_in();
+    int tick_count = prepare_count_in();
     game.round_id = animal_talk_source.current_time;
     reset_attempt();
-    schedule_section(game.round.beats_per_bar, game.backing_start, game.section_end, 100);
+    schedule_section(tick_count, game.backing_start, game.section_end, 100);
     // Drop back to the interactive buffer before the first eligible tap.
     uint64_t first_note = game.backing_start + game.round.notes[0].offset_frames;
     uint64_t first_eligible = first_note > game.round.tolerance_frames ? first_note - game.round.tolerance_frames : 0;

@@ -61,9 +61,10 @@ def summarize(settings, trace, samples):
                                           "offset_ms": round(offset_ms, 2), "ns": event["ns"]})
     if expected_submit * 2 != len(samples):
         issues.append({"submitted_frames": expected_submit, "captured_samples": len(samples)})
+    left = samples[::2]
     tick_onsets = []
     on = False
-    for frame, sample in enumerate(samples[::2]):
+    for frame, sample in enumerate(left):
         high = sample > 1000
         if high and not on:
             tick_onsets.append(frame)
@@ -72,16 +73,44 @@ def summarize(settings, trace, samples):
     scheduled_onsets = set()
     clock_frames = [event["audible"] for event in clocks]
     tick_gaps_ms = []
+    tick_spacings = set()
+    tick_peaks = set()
+    tempo = settings["tempo"]
+    beat_frames = (60 * rate + tempo // 2) // tempo
+    beats_per_bar = settings.get("beats_per_bar", 3)
+    ticks_per_beat = settings.get("ticks_per_beat") or 1
+    tick_count = beats_per_bar * ticks_per_beat
+    tick_amplitude = settings.get("tick_amplitude", 12000)
+    backing_marker = settings.get("backing_marker")
     for count_in in count_ins:
         start, end = count_in["start"], count_in["backing_start"]
-        expected = [start + n * count_in["beat_frames"] for n in range(count_in["ticks"])]
-        if end * 2 > len(samples):
+        expected_end = start + beats_per_bar * beat_frames
+        expected = [start + (2 * n * beat_frames + ticks_per_beat) // (2 * ticks_per_beat)
+                    for n in range(tick_count)]
+        count_in["last_tick_end"] = expected[-1] + count_in["tick_frames"]
+        if (count_in["beat_frames"] != beat_frames or count_in["ticks"] != tick_count or
+                count_in.get("ticks_per_beat", 1) != ticks_per_beat or end != expected_end):
+            issues.append({"count_in_configuration": count_in, "expected_end": expected_end,
+                           "expected_tick_count": tick_count, "expected_beat_frames": beat_frames})
+        if end > len(left):
             issues.append({"incomplete_count_in": count_in})
             continue
+        if backing_marker is not None and (expected_end >= len(left) or
+                                           left[expected_end - 1] != 0 or left[expected_end] != backing_marker):
+            issues.append({"backing_onset_frame": expected_end, "expected_sample": backing_marker,
+                           "pcm": list(left[expected_end - 1:expected_end + 1])})
         actual = tick_onsets[bisect_left(tick_onsets, start):bisect_left(tick_onsets, end)]
         scheduled_onsets.update(actual)
+        tick_spacings.update(after - before for before, after in zip(actual, actual[1:]))
         if actual != expected:
             issues.append({"count_in": count_in, "expected_ticks": expected, "rendered_ticks": actual})
+        else:
+            peaks = [max(left[onset:stop]) for onset, stop in zip(actual, actual[1:] + [end])]
+            expected_peaks = [tick_amplitude if n % ticks_per_beat == 0 else tick_amplitude // 2
+                              for n in range(tick_count)]
+            tick_peaks.update(peaks)
+            if peaks != expected_peaks:
+                issues.append({"count_in_accents": count_in, "expected_peaks": expected_peaks, "rendered_peaks": peaks})
         observed = [bisect_left(clock_frames, tick) for tick in actual]
         for before, after in zip(observed, observed[1:]):
             if after < len(clocks):
@@ -103,8 +132,7 @@ def summarize(settings, trace, samples):
                 if (count_in["ns"] <= event["ns"] and
                         count_in["start"] <= event["submitted"] < count_in["backing_start"]):
                     during_count_in += 1
-                    last_tick_end = (count_in["backing_start"] - count_in["beat_frames"] + count_in["tick_frames"])
-                    during_ticks += event["submitted"] < last_tick_end
+                    during_ticks += event["submitted"] < count_in["last_tick_end"]
                     break
         return {"total": len(events), "during_count_in": during_count_in, "during_ticks": during_ticks,
                 "first": events[0] if events else None}
@@ -114,7 +142,9 @@ def summarize(settings, trace, samples):
         "pcm": settings["pcm"],
         "count_ins": dict(Counter(item.get("phase", "unknown") for item in count_ins)),
         "ticks_per_count_in": sorted({item["ticks"] for item in count_ins}),
-        "tick_spacing_frames": sorted({item["beat_frames"] for item in count_ins}),
+        "count_in_duration_frames": sorted({item["backing_start"] - item["start"] for item in count_ins}),
+        "tick_spacing_frames": sorted(tick_spacings),
+        "tick_peaks": sorted(tick_peaks, reverse=True),
         "observed_tick_spacing_ms": [round(min(tick_gaps_ms), 2), max_gap(tick_gaps_ms)] if tick_gaps_ms else [],
         "submitted_frames": expected_submit,
         "max_update_gap_ms": max_gap(ms for ms, _ in gaps),

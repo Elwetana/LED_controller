@@ -19,6 +19,8 @@ import wave
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 RATE = 44100
+TICK_AMPLITUDE = 12000
+BACKING_MARKER = 500
 ROUND_HEADER = """[animal_talk]
 round = {preferred}
 
@@ -42,7 +44,7 @@ vocal = vocal.wav
 start_ms = 0
 end_ms = 760
 bpm = {tempo}
-beats_per_bar = 3
+beats_per_bar = {beats_per_bar}
 tolerance_ms = {tolerance}
 """
 
@@ -108,7 +110,7 @@ def write_wave(path, ms, left=0, right=0, frequency=0):
         file.writeframes(samples.tobytes())
 
 
-def create_fixtures(work, tempo, fixture):
+def create_fixtures(work, tempo, fixture, beats_per_bar=3, ticks_per_beat=None):
     folder = work / "sound" / "animal_talk"
     folder.mkdir(parents=True)
     rounds = ROUND_HEADER.format(preferred=90 if fixture == "selection" else 1)
@@ -141,17 +143,19 @@ close = BLUE, BLUE
         write_wave(entish / "whale_2_5.wav", 160, right=3150, frequency=570)
         write_wave(entish / "whale_2_2.wav", 25, right=2900, frequency=710)
     for number, difficulty, tolerance, notes in entries:
-        rounds += ROUND.format(number=number, tempo=tempo, tolerance=tolerance)
+        rounds += ROUND.format(number=number, tempo=tempo, tolerance=tolerance, beats_per_bar=beats_per_bar)
+        if ticks_per_beat is not None:
+            rounds += f"ticks_per_beat = {ticks_per_beat}\n"
         if difficulty is not None:
             rounds += f"difficulty = {difficulty}\n"
         rounds += "".join(f"note = {pitch}, {i * 120}, 60\n" for i, pitch in enumerate(notes))
     (work / "rounds.ini").write_text(rounds, encoding="utf-8")
     (work / "vocabulary.ini").write_text(vocabulary, encoding="utf-8")
-    # Only the metronome uses the left channel. Measure it in captured PCM.
-    write_wave(folder / "tick.wav", 35, left=12000)
+    # Distinct left-channel levels mark ticks and the first frame of the backing.
+    write_wave(folder / "tick.wav", 35, left=TICK_AMPLITUDE)
     for name, frequency in pitches:
         write_wave(work / (name + ".wav"), 1100, right=3500, frequency=frequency)
-    write_wave(work / "backing.wav", 760, right=750, frequency=131)
+    write_wave(work / "backing.wav", 760, left=BACKING_MARKER, right=750, frequency=131)
     write_wave(work / "vocal.wav", 760, right=1000, frequency=262)
     write_wave(work / "announcement.wav", 70, right=1800, frequency=350)
     write_wave(work / "gloss.wav", 50, right=2500, frequency=410)
@@ -191,6 +195,8 @@ def main():
     parser.add_argument("--update-ms", type=int, default=5)
     parser.add_argument("--speed", type=int, default=1)
     parser.add_argument("--tempo", type=int, default=600, help="fixture count-in BPM (60–600)")
+    parser.add_argument("--beats-per-bar", type=int, choices=range(1, 17), default=3)
+    parser.add_argument("--ticks-per-beat", type=int, choices=range(1, 5), help="omit for the controller default")
     parser.add_argument("--fixture", choices=("performance", "selection", "entish"), default="performance")
     parser.add_argument("--stall-every", type=int, default=0, help="delay every N controller updates")
     parser.add_argument("--stall-ms", type=int, default=0)
@@ -206,7 +212,7 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True)
     fixtures = output / "fixtures"
-    create_fixtures(fixtures, args.tempo, args.fixture)
+    create_fixtures(fixtures, args.tempo, args.fixture, args.beats_per_bar, args.ticks_per_beat)
     executable = output / "controller"
     build(executable, args.audio == "simulated")
     sys.path.insert(0, str(web))
@@ -261,6 +267,8 @@ def main():
             (output / "settings.json").write_text(json.dumps({
                 "audio": args.audio, "pcm": args.pcm, "rate": RATE, "speed": args.speed,
                 "update_ms": args.update_ms, "tempo": args.tempo, "fixture": args.fixture,
+                "beats_per_bar": args.beats_per_bar, "ticks_per_beat": args.ticks_per_beat,
+                "tick_amplitude": TICK_AMPLITUDE, "backing_marker": BACKING_MARKER,
                 "stall_every": args.stall_every, "stall_ms": args.stall_ms,
             }), encoding="utf-8")
             print(f"READY http://127.0.0.1:{args.port}", flush=True)

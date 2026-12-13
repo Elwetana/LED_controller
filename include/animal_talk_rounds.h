@@ -12,6 +12,7 @@ enum
     ANIMAL_TALK_PITCH_NAME_SIZE = 24,
     ANIMAL_TALK_MAX_ROUNDS = 32,
     ANIMAL_TALK_MAX_BEATS_PER_BAR = 16,
+    ANIMAL_TALK_MAX_TICKS_PER_BEAT = 4,
     ANIMAL_TALK_MIN_DIFFICULTY = 1,
     ANIMAL_TALK_MAX_DIFFICULTY = 5
 };
@@ -42,6 +43,7 @@ struct AnimalTalkRound
     uint64_t tolerance_frames;
     uint64_t beat_frames;
     int beats_per_bar;
+    int ticks_per_beat;
     int note_count;
     struct AnimalTalkNote notes[ANIMAL_TALK_MAX_NOTES];
 };

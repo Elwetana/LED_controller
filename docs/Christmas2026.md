@@ -1,8 +1,8 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.42 — player heading and timeline spacing
+**Version:** 0.43 — subdivided metronome count-in
 
-**Date:** 2026-12-12
+**Date:** 2026-12-13
 
 **Status:** M1 and two-player M2 tested on the tree. Show, Lesson and Vocabulary are implemented. M3a playback has been verified on the Pi with synthetic audio and simulated LEDs. Production recordings and verification on the tree are pending.
 
@@ -321,7 +321,11 @@ The controller reads [rounds.ini](../animal_talk/rounds.ini) each time Animal Ta
 
 Rounds 1 and 2 use the first and second bars of the same WAV. The round report's `config_round` field identifies the selected definition, and the report includes its configured tolerance in milliseconds.
 
-Each round requires `beats_per_bar`, the number of count-in clicks from 1 to 16. Use 3 for 3/4. The clicks are spaced by `bpm`, measured in clicks per minute. For a 6/8 tune counted in two, use 2 and give the BPM in dotted-quarter pulses.
+Each round requires `beats_per_bar`, the number of count-in beats from 1 to 16. Use 3 for 3/4. `bpm` is the tempo of the main beats. For a 6/8 tune counted in two, use 2 and give the BPM in dotted-quarter pulses.
+
+Optional `ticks_per_beat` accepts 1 through 4 and defaults to 1. Both the demonstration and the response play one bar. The first tick in each beat uses the metronome sample at full gain, and the evenly spaced subdivisions use the same sample at 50% gain. The controller rounds each tick's position from the start of the bar in audio frames. The backing starts at the end of the bar for every subdivision setting.
+
+The initial private repertoire settings are 4 ticks per beat for Herbalist, 2 for Blacksmith, and 4 for Beorn. These values can be tuned per round after listening on the tree.
 
 Each round can declare an integer `difficulty` from 1 (easiest) to 5 (hardest). Omitted values default to 1. Older files may still contain `round` in `[animal_talk]`, which no longer controls selection.
 
@@ -499,3 +503,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.40 | 2026-12-12 | Added the configurable word ceremony and renamed the player-facing Teach control to Lesson. |
 | 0.41 | 2026-12-12 | Added optional Entish pronunciation for clues and the word revelation ceremony. |
 | 0.42 | 2026-12-12 | Displayed the joined animal answer and let timeline rectangles narrow before stacking. |
+| 0.43 | 2026-12-13 | Added optional subdivisions and accented main beats to both lesson count-ins. |

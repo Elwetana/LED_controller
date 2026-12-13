@@ -84,7 +84,16 @@ The admin cases use a generated announcement WAV and a shortened word ceremony. 
 | `submitted.pcm` | Stereo signed 16-bit PCM at 44.1 kHz, captured from successful submissions. The test metronome is isolated on the left channel for exact onset detection. |
 | `settings.json`, `controller.log` | Backend, tempo and timing settings, and controller messages |
 
-The analyzer checks count and sample spacing directly in PCM, and reports the range of wall-clock spacing at the controller's first observation of each audible tick frame. Trace events and PCM share the same frame numbering. The estimated range has the resolution of the controller's update loop. Large update gaps can delay those observations. `pcm_issues` controls the analyzer's exit code. Use `--require-stable-ticks` to also fail if the queue ran dry between the start of a count-in and the end of its final tick. Use `--require-stable-count-in` to include the rest before the backing starts.
+The analyzer checks tick count, spacing, accent levels and the backing onset directly in PCM. It reports the range of wall-clock spacing at the controller's first observation of each audible tick frame. Trace events and PCM share the same frame numbering. The estimated range has the resolution of the controller's update loop. Large update gaps can delay those observations. `pcm_issues` controls the analyzer's exit code. Use `--require-stable-ticks` to also fail if the queue ran dry between the start of a count-in and the end of its final tick. Use `--require-stable-count-in` to include the rest before the backing starts.
+
+To exercise both demonstration and response with subdivisions, start a fresh test server and run one endurance cycle. At 133 BPM a beat spans 19,895 frames, so the test catches drift from repeatedly rounding a subdivision interval. Repeat with `--ticks-per-beat 2`, `3`, or `4`, and omit the flag for the legacy default. `--beats-per-bar` defaults to 3 and can be set to 16 to exercise the largest count-in.
+
+```sh
+python3 server.py --web /path/to/LED_programs --output results/subdivided --tempo 133 --ticks-per-beat 4
+node browser.mjs --only endurance --repeats 1 --output results/subdivided/browser-results.json
+```
+
+Stop the server to flush the capture, then run `python3 analyze.py results/subdivided --require-stable-count-in`.
 
 To listen to the submitted mix, import the raw file as stereo 44.1 kHz signed 16-bit PCM in an audio editor. On the Pi or another little-endian host you can also convert it with `ffmpeg -f s16le -ar 44100 -ac 2 -i submitted.pcm submitted.wav`.
 

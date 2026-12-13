@@ -183,6 +183,8 @@ static int read_config(void* user, const char* section, const char* name, const 
                read_integer(value, 0, SOUND_PLAYER_MAX_CUE_GAIN_PERCENT, &round->reward_vocal_gain_percent);
     if (!strcmp(name, "beats_per_bar"))
         return !round->beats_per_bar && read_integer(value, 1, ANIMAL_TALK_MAX_BEATS_PER_BAR, &round->beats_per_bar);
+    if (!strcmp(name, "ticks_per_beat"))
+        return !round->ticks_per_beat && read_integer(value, 1, ANIMAL_TALK_MAX_TICKS_PER_BEAT, &round->ticks_per_beat);
     if (!strcmp(name, "bpm"))
     {
         char* end;
@@ -212,6 +214,13 @@ static int validate_round(struct RoundEntry* entry)
     if (!round->beats_per_bar)
     {
         fprintf(stderr, "Animal Talk config: round.%d requires beats_per_bar\n", round->number);
+        return 0;
+    }
+    if (!round->ticks_per_beat)
+        round->ticks_per_beat = 1;
+    if (round->beat_frames < (uint64_t)round->ticks_per_beat)
+    {
+        fprintf(stderr, "Animal Talk config: round.%d needs at least one audio frame per metronome tick\n", round->number);
         return 0;
     }
 
