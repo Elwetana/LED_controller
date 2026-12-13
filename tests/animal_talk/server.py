@@ -42,13 +42,14 @@ ROUND = """
 backing = backing.wav
 vocal = vocal.wav
 start_ms = 0
-end_ms = 760
+end_ms = {excerpt_ms}
 bpm = {tempo}
 beats_per_bar = {beats_per_bar}
 tolerance_ms = {tolerance}
 """
 
 PERFORMANCE_PITCHES = ("C5", "E5", "G5", "C5", "E5", "G5")
+SCORING_PITCHES = ("C5", "E5", "C5", "C5", "E5", "C5", "E5", "C5")
 SELECTION_ROUNDS = (
     (90, 5, 85, ("C5", "E5", "C5", "E5")),
     (6, 1, 100, ("C5", "D5", "E5", "F5", "G5")),
@@ -115,6 +116,9 @@ def create_fixtures(work, tempo, fixture, beats_per_bar=3, ticks_per_beat=None):
     folder.mkdir(parents=True)
     rounds = ROUND_HEADER.format(preferred=90 if fixture == "selection" else 1)
     entries = ((1, None, 100, PERFORMANCE_PITCHES),)
+    excerpt_ms = 760
+    step_ms = 120
+    first_note_ms = 0
     vocabulary = VOCABULARY
     pitches = [("c", 523), ("e", 659), ("g", 784)]
     if fixture == "selection":
@@ -142,21 +146,27 @@ close = BLUE, BLUE
         # HOME lists syllable 5 first. Provide only the canonical 2_5 file.
         write_wave(entish / "whale_2_5.wav", 160, right=3150, frequency=570)
         write_wave(entish / "whale_2_2.wav", 25, right=2900, frequency=710)
+    elif fixture == "scoring":
+        entries = ((1, None, 100, SCORING_PITCHES),)
+        excerpt_ms = 2200
+        step_ms = 250
+        first_note_ms = 180
     for number, difficulty, tolerance, notes in entries:
-        rounds += ROUND.format(number=number, tempo=tempo, tolerance=tolerance, beats_per_bar=beats_per_bar)
+        rounds += ROUND.format(number=number, tempo=tempo, tolerance=tolerance,
+                               beats_per_bar=beats_per_bar, excerpt_ms=excerpt_ms)
         if ticks_per_beat is not None:
             rounds += f"ticks_per_beat = {ticks_per_beat}\n"
         if difficulty is not None:
             rounds += f"difficulty = {difficulty}\n"
-        rounds += "".join(f"note = {pitch}, {i * 120}, 60\n" for i, pitch in enumerate(notes))
+        rounds += "".join(f"note = {pitch}, {first_note_ms + i * step_ms}, 60\n" for i, pitch in enumerate(notes))
     (work / "rounds.ini").write_text(rounds, encoding="utf-8")
     (work / "vocabulary.ini").write_text(vocabulary, encoding="utf-8")
     # Distinct left-channel levels mark ticks and the first frame of the backing.
     write_wave(folder / "tick.wav", 35, left=TICK_AMPLITUDE)
     for name, frequency in pitches:
         write_wave(work / (name + ".wav"), 1100, right=3500, frequency=frequency)
-    write_wave(work / "backing.wav", 760, left=BACKING_MARKER, right=750, frequency=131)
-    write_wave(work / "vocal.wav", 760, right=1000, frequency=262)
+    write_wave(work / "backing.wav", excerpt_ms, left=BACKING_MARKER, right=750, frequency=131)
+    write_wave(work / "vocal.wav", excerpt_ms, right=1000, frequency=262)
     write_wave(work / "announcement.wav", 70, right=1800, frequency=350)
     write_wave(work / "gloss.wav", 50, right=2500, frequency=410)
     for name, frequency in (("level_cleared", 600), ("level_failed", 200)):
@@ -197,7 +207,7 @@ def main():
     parser.add_argument("--tempo", type=int, default=600, help="fixture count-in BPM (60–600)")
     parser.add_argument("--beats-per-bar", type=int, choices=range(1, 17), default=3)
     parser.add_argument("--ticks-per-beat", type=int, choices=range(1, 5), help="omit for the controller default")
-    parser.add_argument("--fixture", choices=("performance", "selection", "entish"), default="performance")
+    parser.add_argument("--fixture", choices=("performance", "selection", "entish", "scoring"), default="performance")
     parser.add_argument("--stall-every", type=int, default=0, help="delay every N controller updates")
     parser.add_argument("--stall-ms", type=int, default=0)
     args = parser.parse_args()

@@ -1,6 +1,6 @@
 # Christmas LEDs 2026 — Game design and implementation brief
 
-**Version:** 0.43 — subdivided metronome count-in
+**Version:** 0.44 — timing and sequence success
 
 **Date:** 2026-12-13
 
@@ -170,7 +170,12 @@ Set the separator in `[display]` as `note_gap_ms` in `vocabulary.ini`. The sampl
 
 **Agreed intent:** Preserve the sequence and rhythm without turning a family activity into a precision test. Give clear feedback, allow retries, keep the backing pleasant during imperfect attempts. A network delay must not appear as an unexplained player error.
 
-**Open:** timing tolerance, whether all events must match, duplicate/extra/missed note policy, evaluation window, duration assessment, and what feedback to show for specific errors. No exact numerical scoring thresholds have been agreed. Decide after measuring end-to-end delay and variability and trying it with non-musicians.
+A performance can succeed on timing or on sequence.
+
+- **Timing success** requires every expected note to match within the current timing tolerance. Additional taps are allowed.
+- **Sequence success** requires the recorded taps to match the expected colour and pitch pairs in arrival order, with exactly one tap for each expected note. At least 75% of the notes must match within the current timing tolerance, checked as `matched * 4 >= expected * 3`.
+
+Both rules trigger the same musical reward and word revelation. Sequence comparison uses the accepted taps shown in the feedback timeline. The existing matcher supplies the timing counts, so a sequence can pass while the report still shows timing misses and unmatched taps. **Super tap** can also advance the attempt to the reward.
 
 **Proposed:** Immediate local controller triggering is the initial baseline; evaluate quantization only if needed. Quantization can improve musical alignment but may delay feedback or obscure mistakes. Judge events against the central score clock; do not assume phone clocks are synchronized. If client event timestamps are later used, define clock offset and trust/validation explicitly. No hard real-time guarantee is implied by using a Pi or Wi-Fi.
 
@@ -343,7 +348,7 @@ Starting a lesson chooses the easiest compatible round that the group has yet to
 
 The controller assigns pads when the lesson starts. With fewer pitches than players, it shares the most frequent pitches first and tries alternating their occurrences. It tries other ways to distribute the occurrences or other shared pitches if necessary. With more pitches than players, some players get two pads side by side. The controller shuffles the players and palette colours when applying a valid assignment. The phone labels distinct pitches from lowest to highest, starting at 1. Pads that share a pitch keep the same number and their assigned colours. Standard note names determine pitch order. Custom labels follow in declaration order. The tree shows the sounding pad's colour during the demonstration, and the phone highlights that pad. Demonstration and response retries keep the assignment and numbering. A player joining during a lesson can take part in the next one.
 
-The provisional success rule requires a match for every expected note within the configured timing window. Extra taps are reported in the browser console. On success the tree draws one unlearned word for the reveal ceremony. All joined phones can open **Vocabulary** to see the learned signs and glosses. When the tree is idle, each learned entry can display its sign silently for the configured sign duration. Learned words survive phone reconnection, source changes, and controller restarts. Progress expires 60 minutes after the last accepted game interaction. Background status checks do not extend the session. Returning to Animal Talk opens the lobby with any saved words. After every word has been learned, Show and Vocabulary remain available.
+The timing and sequence rules in section 4.5 both lead to the reveal ceremony, where the tree draws one unlearned word. Extra taps are reported in the browser console. All joined phones can open **Vocabulary** to see the learned signs and glosses. When the tree is idle, each learned entry can display its sign silently for the configured sign duration. Learned words survive phone reconnection, source changes, and controller restarts. Progress expires 60 minutes after the last accepted game interaction. Background status checks do not extend the session. Returning to Animal Talk opens the lobby with any saved words. After every word has been learned, Show and Vocabulary remain available.
 
 Each completed failed attempt increases the lesson's current timing tolerance by 2.5%, rounded to an audio frame. Growth stops at the excerpt length, which already covers every possible offset during a response. Replaying the demonstration and retrying the lesson keep the widened tolerance. The round report logs the tolerance used to score that attempt.
 
@@ -504,3 +509,4 @@ When revising this document, increment the version/date, record substantive chan
 | 0.41 | 2026-12-12 | Added optional Entish pronunciation for clues and the word revelation ceremony. |
 | 0.42 | 2026-12-12 | Displayed the joined animal answer and let timeline rectangles narrow before stacking. |
 | 0.43 | 2026-12-13 | Added optional subdivisions and accented main beats to both lesson count-ins. |
+| 0.44 | 2026-12-13 | Added sequence-based success at 75% timing and kept timing-based success with extra taps. |

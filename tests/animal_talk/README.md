@@ -48,6 +48,15 @@ node browser.mjs --only selection --output results/selection/browser-results.jso
 
 The fixture covers difficulty defaults and tie-breaking, skipping incompatible rounds, progression after success, and replay after all compatible rounds have been completed. The browser cases also check that retries keep the pads and adaptive tolerance, changing lessons resets the tolerance without revealing a word, and the button is unavailable during playback or when no alternative fits.
 
+## Success criteria
+
+The scoring fixture uses eight notes so six timing matches land exactly on the 75% boundary. Its browser cases check success with extra taps when every note matches, sequence success at the boundary, failure below the boundary, and failure with a wrong colour order, additional tap, or omission. They also check the reward, reveal, timing tolerance growth after failure, and Super tap.
+
+```sh
+python3 server.py --web /path/to/LED_programs --output results/scoring --fixture scoring --tempo 120
+node browser.mjs --only scoring --output results/scoring/browser-results.json
+```
+
 ## Entish speech
 
 Use the Entish fixture for a clue shown before and after a word is learned. It generates short reference WAVs for a reversed syllable pair and a repeated pair. It also includes silent grouping signs.

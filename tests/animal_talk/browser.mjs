@@ -16,7 +16,7 @@ const {values: options} = parseArgs({options: {
 }});
 const base = new URL(options.url);
 const plan = JSON.parse(options.plan);
-assert.ok(["all", "play", "feedback", "network", "endurance", "traffic", "admin", "selection", "entish"].includes(options.only),
+assert.ok(["all", "play", "feedback", "network", "endurance", "traffic", "admin", "selection", "entish", "scoring"].includes(options.only),
           "Unknown test group");
 assert.ok(Number.isInteger(Number(options.repeats)) && Number(options.repeats) > 0, "Invalid repeat count");
 assert.ok(Number.isInteger(Number(options.traffic)) && Number(options.traffic) >= 0, "Invalid traffic count");
@@ -49,7 +49,7 @@ const phase = name => until(name, async () => {
 
 const settings = await (await fetch(new URL("/__animal_talk_test__/settings", base))).json();
 assert.equal(settings.result, "ok", "Start the test-only server first");
-const fixture = ["selection", "entish"].includes(options.only) ? options.only : "performance";
+const fixture = ["selection", "entish", "scoring"].includes(options.only) ? options.only : "performance";
 assert.equal(settings.fixture ?? "performance", fixture, `This browser test group needs server.py --fixture ${fixture}`);
 results.settings = settings;
 const framesPerMs = settings.rate * settings.speed / 1000;
@@ -271,11 +271,11 @@ async function afterBackingStarts() {
     return {offsetMs: offset * 1000 / settings.rate, score: result.score};
 }
 
-function validateTimeline(result, performance) {
+function validateTimeline(result, performance, noteNumbers = [1, 2, 3, 1, 2, 3]) {
     const {score, timeline} = result;
     assert.deepEqual(timeline.expected.map(({frame, player}) => [frame, player]),
                      performance.events.map(({offset, player}) => [offset, player]));
-    assert.deepEqual(timeline.expected.map(note => note.number), [1, 2, 3, 1, 2, 3]);
+    assert.deepEqual(timeline.expected.map(note => note.number), noteNumbers);
     assert.equal(timeline.expected.filter(note => note.matched).length, score.matched);
     assert.equal(timeline.played.length, score.matched + score.extra);
     assert.ok(timeline.played.every((note, i, notes) => i === 0 || note.frame >= notes[i - 1].frame));
@@ -741,6 +741,42 @@ async function playerAnimalHeading() {
     return heading;
 }
 
+async function scoringPerformance({matched, success, sameSequence, skip = [], offsets = {}, extraTap, reversePair}) {
+    const lesson = await teach(3);
+    const first = lesson.events[0];
+    const player = players.findIndex(client => client.session === lesson.sessions[first.player]);
+    const extra = extraTap ? [{player, pad: first.pad, atMs: first.offset * 1000 / settings.rate + 120}] : [];
+    if (reversePair) {
+        const stepMs = (lesson.events[3].offset - lesson.events[2].offset) * 1000 / settings.rate;
+        offsets = {2: stepMs, 3: -stepMs};
+    }
+    const {result, performance} = await playPerformance({skip, offsets, extra, timingError: -15});
+    validateTimeline(result, performance, [1, 2, 1, 1, 2, 1, 2, 1]);
+    const {score, timeline} = result;
+    assert.deepEqual([score.expected, score.matched, score.success, score.super_tap], [8, matched, success, false]);
+    assert.equal(timeline.played.length, score.expected - skip.length + extra.length);
+    const pairs = events => events.map(({number, colour}) => [number, colour]);
+    if (sameSequence) assert.deepEqual(pairs(timeline.played), pairs(timeline.expected));
+    else assert.notDeepEqual(pairs(timeline.played), pairs(timeline.expected));
+    if (reversePair) {
+        assert.deepEqual(timeline.played.map(note => note.number), timeline.expected.map(note => note.number));
+        assert.equal(timeline.played[2].colour, timeline.expected[3].colour);
+        assert.equal(timeline.played[3].colour, timeline.expected[2].colour);
+        assert.notEqual(timeline.played[2].colour, timeline.played[3].colour);
+    }
+
+    if (success) {
+        assert.equal((await phase("reward")).tolerance, lesson.tolerance);
+        await phase("reveal");
+        await phase("lobby");
+        assert.equal((await learnedWords()).length, 1);
+    } else {
+        assert.ok((await phase("result")).tolerance > lesson.tolerance);
+        assert.deepEqual(await learnedWords(), []);
+    }
+    return score;
+}
+
 try {
     if (["all", "play"].includes(options.only)) {
         for (let count = 2; count <= 6; ++count)
@@ -787,6 +823,22 @@ try {
     }
     if (options.only === "entish") {
         await runCase("show the same clue before and after learning a word with the Entish ceremony", entishSpeech);
+    }
+    if (options.only === "scoring") {
+        const late = {5: 150, 7: 150};
+        await runCase("all notes matched with an extra tap", () =>
+            scoringPerformance({matched: 8, success: true, sameSequence: false, extraTap: true}));
+        await runCase("exact sequence succeeds at 75 percent timing", () =>
+            scoringPerformance({matched: 6, success: true, sameSequence: true, offsets: late}));
+        await runCase("exact sequence fails below 75 percent timing", () =>
+            scoringPerformance({matched: 5, success: false, sameSequence: true, offsets: {1: 150, ...late}}));
+        await runCase("wrong colour order fails at 75 percent timing despite the same pitches", () =>
+            scoringPerformance({matched: 6, success: false, sameSequence: false, reversePair: true}));
+        await runCase("additional tap prevents sequence success at 75 percent timing", () =>
+            scoringPerformance({matched: 6, success: false, sameSequence: false, offsets: late, extraTap: true}));
+        await runCase("omitted tap prevents sequence success at 75 percent timing", () =>
+            scoringPerformance({matched: 6, success: false, sameSequence: false, offsets: late, skip: [7]}));
+        await runCase("Super tap still succeeds without a matching performance", () => superTap("count_in"));
     }
     if (["all", "endurance"].includes(options.only))
         await runCase("repeated demonstration and response", endurance);

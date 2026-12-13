@@ -842,11 +842,16 @@ static void record_performance_tap(int player, int pad, int64_t frame)
     game.played[game.played_count++] = (struct AnimalTalkPerformanceTap){frame, {player, pad}};
 }
 
+static const struct AnimalTalkPad* assigned_pad(struct AnimalTalkAssignedNote assignment)
+{
+    return &game.lesson.players[assignment.player].entries[assignment.pad];
+}
+
 static int format_timeline_event(char* text, size_t size, const struct AnimalTalkPerformanceTap* event,
                                  size_t index, const char* extra_fields)
 {
     int player = event->assignment.player;
-    const struct AnimalTalkPad* pad = &game.lesson.players[player].entries[event->assignment.pad];
+    const struct AnimalTalkPad* pad = assigned_pad(event->assignment);
     return snprintf(text, size,
                     "%s{\"frame\":%lld,\"number\":%d,\"colour\":\"#%06x\",\"player\":%d%s}",
                     index ? "," : "", (long long)event->frame, game.pitch_numbers[pad->pitch],
@@ -891,11 +896,27 @@ static int build_timeline_report(void)
     return 1;
 }
 
+static int sequence_matches(void)
+{
+    if (game.timeline_incomplete || game.played_count != (size_t)game.round.note_count)
+        return 0;
+
+    for (size_t i = 0; i < game.played_count; ++i)
+    {
+        const struct AnimalTalkPad* expected = assigned_pad(game.lesson.notes[i]);
+        const struct AnimalTalkPad* played = assigned_pad(game.played[i].assignment);
+        if (played->pitch != expected->pitch || played->colour != expected->colour)
+            return 0;
+    }
+    return 1;
+}
+
 static void finish_response(void)
 {
+    int expected = game.round.note_count;
     int matches = 0;
     char timings[ANIMAL_TALK_MAX_NOTES][16];
-    for (int i = 0; i < game.round.note_count; ++i)
+    for (int i = 0; i < expected; ++i)
     {
         if (game.matched[i])
         {
@@ -911,9 +932,9 @@ static void finish_response(void)
                           "{\"matched\":%d,\"expected\":%d,\"missed\":%d,\"extra\":%u,\"timing_ms\":[",
                           (unsigned long long)game.round_id, game.round.number,
                           (unsigned long long)((game.round.tolerance_frames * 1000 + SOUND_PLAYER_SAMPLE_RATE / 2) /
-                                               SOUND_PLAYER_SAMPLE_RATE), matches, game.round.note_count,
-                          game.round.note_count - matches, game.extra);
-    for (int i = 0; i < game.round.note_count; ++i)
+                                               SOUND_PLAYER_SAMPLE_RATE), matches, expected,
+                          expected - matches, game.extra);
+    for (int i = 0; i < expected; ++i)
         length += snprintf(game.report + length, sizeof(game.report) - length,
                            "%s%s", i ? "," : "", timings[i]);
     length += snprintf(game.report + length, sizeof(game.report) - length, "],\"extra_taps\":[");
@@ -926,7 +947,7 @@ static void finish_response(void)
                            game.rounds.pitches[pad->pitch].name, rhythm_rgb(pad->colour),
                            game.extra_taps[i].offset_ms);
     }
-    int success = game.super_tap || matches == game.round.note_count;
+    int success = game.super_tap || matches == expected || (matches * 4 >= expected * 3 && sequence_matches());
     snprintf(game.report + length, sizeof(game.report) - length,
              "],\"extra_taps_omitted\":%u,\"success\":%s,\"super_tap\":%s}}",
              game.extra - recorded, success ? "true" : "false", game.super_tap ? "true" : "false");
