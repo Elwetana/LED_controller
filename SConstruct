@@ -14,6 +14,7 @@ srcs = Split('''
     common/chaser_source.c
     common/morse_source.c
     common/disco_source.c
+    common/disco_input.c
     common/xmas_source.c
     common/ip_source.c
     common/source_manager.c    
@@ -52,4 +53,5 @@ srcs = Split('''
 
 
 env.Program(target='./led_main', source=srcs, LIBS=['asound', 'aubio', 'zmq', 'ws2811', 'm'], LIBPATH=['/usr/local/lib','/home/pi/rpi_ws281x'], CPPPATH=['/home/pi/rpi_ws281x', 'include'])
+env.SharedLibrary('asound_module_pcm_disco', ['sound/disco_pcm.c'], LIBS=['asound'], CPPPATH=['include'], CPPDEFINES=['PIC'])
 

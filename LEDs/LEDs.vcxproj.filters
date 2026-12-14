@@ -73,6 +73,9 @@
     <ClCompile Include="..\common\disco_source.c">
       <Filter>SourceCommon</Filter>
     </ClCompile>
+    <ClCompile Include="..\common\disco_input.c">
+      <Filter>SourceCommon</Filter>
+    </ClCompile>
     <ClCompile Include="..\common\fakeled.c">
       <Filter>SourceCommon</Filter>
     </ClCompile>
@@ -157,6 +160,9 @@
       <Filter>Include</Filter>
     </ClInclude>
     <ClInclude Include="..\include\disco_source.h">
+      <Filter>Include</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\disco_input.h">
       <Filter>Include</Filter>
     </ClInclude>
     <ClInclude Include="..\sound\fakealsa.h">
