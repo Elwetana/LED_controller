@@ -262,11 +262,16 @@ def main():
                ANIMAL_TALK_PROGRESS=str(fixtures / "progress"))
 
     class TestHandler(LEDHttpHandler):
+        @staticmethod
+        def get_sys_info():
+            return ""
+
         def do_GET(self):
             if self.path == "/__animal_talk_test__/snapshot":
                 animal_talk._reply_result(self, animal_talk._controller_request("test_snapshot"))
             elif self.path == "/__animal_talk_test__/settings":
-                animal_talk._reply_result(self, {"result": "ok", "rate": RATE, "speed": args.speed, "fixture": args.fixture})
+                animal_talk._reply_result(self, {"result": "ok", "rate": RATE, "speed": args.speed, "fixture": args.fixture,
+                                                 "source": self.server.state["source"]})
             else:
                 super().do_GET()
 
@@ -281,6 +286,7 @@ def main():
     with contextlib.ExitStack() as stack:
         log = stack.enter_context((output / "controller.log").open("w"))
         server = stack.enter_context(LEDHttpServerClass(("127.0.0.1", args.port), TestHandler))
+        server.publish = lambda _: None  # The fixture’s controller already runs Animal Talk.
         controller = subprocess.Popen(
             [str(executable), str(output / "trace.jsonl"), str(output / "submitted.pcm"),
              str(args.update_ms), str(args.speed), str(args.stall_every), str(args.stall_ms)],

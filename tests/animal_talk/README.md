@@ -1,5 +1,7 @@
 # Animal Talk integration tests
 
+The browser runner opens **Mystery?** and unlocks the game before joining players. Use `--only unlock` with a fresh fixture server to test the password prompt, cached menu route and shared unlock on their own.
+
 The suite drives the standalone Animal Talk phone page with up to six separate Chromium browser contexts. Each context gets its own session. The page uses the regular HTTP handler, Animal Talk adapter, and ZeroMQ protocol. A small Linux test executable runs the real C source, lesson planner, and mixer with the existing fake LED buffer. It generates its own score and WAV files. The full tree menu and GPIO driver are outside the test.
 
 See the [initial baseline](BASELINE.md) for the reproduced failures and hardware measurements.
@@ -46,7 +48,7 @@ python3 server.py --web /path/to/LED_programs --output results/selection --fixtu
 node browser.mjs --only selection --output results/selection/browser-results.json
 ```
 
-The fixture covers difficulty defaults and tie-breaking, skipping incompatible rounds, progression after success, and replay after all compatible rounds have been completed. The browser cases also check that retries keep the pads and adaptive tolerance, changing lessons resets the tolerance without revealing a word, and the button is unavailable during playback or when no alternative fits.
+The fixture covers difficulty defaults and tie-breaking, skipping incompatible rounds, progression after success, and replay after all compatible rounds have been completed. The browser cases check that retries keep the same players, pads and adaptive tolerance, and that changing lessons resets the tolerance without revealing a word. They check that five joined players can take two four-note lessons and that all five receive pads again in a full-group lesson. The play fixture checks the button when no alternative fits.
 
 ## Success criteria
 

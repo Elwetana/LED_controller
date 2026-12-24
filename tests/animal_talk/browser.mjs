@@ -17,7 +17,7 @@ const {values: options} = parseArgs({options: {
 const base = new URL(options.url);
 const plan = JSON.parse(options.plan);
 const specialFixtures = ["selection", "entish", "scoring", "reward", "count-in-tail"];
-assert.ok(["all", "play", "feedback", "network", "endurance", "traffic", "admin", ...specialFixtures].includes(options.only),
+assert.ok(["all", "play", "feedback", "network", "endurance", "traffic", "admin", "unlock", ...specialFixtures].includes(options.only),
           "Unknown test group");
 assert.ok(Number.isInteger(Number(options.repeats)) && Number(options.repeats) > 0, "Invalid repeat count");
 assert.ok(Number.isInteger(Number(options.traffic)) && Number(options.traffic) >= 0, "Invalid traffic count");
@@ -57,6 +57,50 @@ const framesPerMs = settings.rate * settings.speed / 1000;
 const browser = await chromium.launch({executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined});
 let players = [];
 let currentCase = "";
+
+async function unlockGame() {
+    const page = await browser.newPage({baseURL: base.href});
+    try {
+        await page.goto(base.href);
+        await page.getByRole("button", {name: "Mystery?", exact: true}).click();
+        await page.waitForURL(new URL("/animal_talk.html", base).href);
+        if (await page.locator("animal-talk-panel").count()) {
+            assert.notEqual(options.only, "unlock", "Start a fresh fixture server to test the locked game");
+            return;
+        }
+
+        assert.equal((await (await page.request.get("/__animal_talk_test__/settings")).json()).source, "embers");
+        const status = await page.request.post("/animal_talk/status", {data: "0".repeat(32)});
+        assert.equal(status.status(), 403);
+        assert.deepEqual(await status.json(), {result: "locked"});
+        const stream = await page.request.get("/animal_talk/events/" + "0".repeat(32));
+        assert.equal(stream.status(), 403);
+
+        const password = page.getByLabel("Password");
+        await password.fill("wrong answer");
+        await page.getByRole("button", {name: "Unlock", exact: true}).click();
+        await page.getByRole("alert").waitFor();
+        const lockedPage = await page.request.get("/animal_talk.html");
+        assert.equal(lockedPage.headers()["cache-control"], "no-store");
+        assert.ok((await lockedPage.text()).includes('name="password"'));
+
+        await password.fill(" aNiMalTaLK ");
+        await page.getByRole("button", {name: "Unlock", exact: true}).click();
+        await page.waitForURL(new URL("/animal_talk.html", base).href);
+        await page.locator("#join-form").waitFor();
+        assert.equal((await (await page.request.get("/__animal_talk_test__/settings")).json()).source, "animal_talk");
+        const other = await browser.newPage();
+        try {
+            await other.goto(new URL("/animal_talk.html", base).href);
+            await other.locator("#join-form").waitFor();
+        } finally {
+            await other.close();
+        }
+        console.log("PASS Mystery gate, cached menu route and shared unlock");
+    } finally {
+        await page.close();
+    }
+}
 
 async function cleanup() {
     for (const {context, page, session} of players) {
@@ -675,13 +719,50 @@ async function difficultyProgression() {
 }
 
 async function noDifferentLesson() {
-    checkSelection(await teach(6), 20, 1, 100);
+    checkSelection(await teach(6), 1, 1, 100);
     const {page, session} = players[0];
     assert.equal(await page.locator("#different-lesson").isDisabled(), true);
     const response = await page.request.post(new URL("/animal_talk/different_lesson", base).href, {data: session});
     assert.equal(response.status(), 409);
     assert.equal((await response.json()).result, "no_alternative");
     return {players: 6, compatibleRounds: 1};
+}
+
+async function shortLessonsWithFivePlayers() {
+    checkSelection(await teach(5), 6, 1, 100);
+    await differentLesson(20, 1, 100);
+    const first = await differentLesson(10, 1, 70);
+
+    async function checkSitOut(state) {
+        const participants = new Set(state.events.map(event => state.sessions[event.player]));
+        assert.equal(state.sessions.filter(Boolean).length, 5);
+        assert.equal(participants.size, 4);
+        const sittingOut = players.findIndex(client => !participants.has(client.session));
+        assert.ok(sittingOut >= 0);
+        await players[sittingOut].page.getByText("You’re sitting out this lesson.", {exact: true}).waitFor();
+        await players[sittingOut].page.locator("#pads").waitFor({state: "hidden"});
+        return sittingOut;
+    }
+
+    const sittingOut = await checkSitOut(first);
+    await click("#play", sittingOut);
+    await phase("result");
+    const retry = await playPerformance();
+    assert.deepEqual(padAssignments(retry.performance), padAssignments(first));
+    assert.equal(retry.result.score.expected, 4);
+    assert.equal(retry.result.score.matched, 4);
+    assert.equal(retry.result.score.success, true);
+    await phase("lobby");
+
+    await click("#teach");
+    const full = await phase("lesson");
+    checkSelection(full, 6, 1, 100);
+    assert.equal(new Set(full.events.map(event => event.player)).size, 5);
+    for (const {page} of players) await page.locator("#pads button").first().waitFor();
+    await differentLesson(20, 1, 100);
+    await differentLesson(10, 1, 70);
+    await checkSitOut(await differentLesson(30, 2, 85));
+    return {shortRounds: [10, 30], fullRound: 6, score: retry.result.score};
 }
 
 async function entishSpeech() {
@@ -844,9 +925,11 @@ async function scoringPerformance({matched, success, sameSequence, skip = [], of
 }
 
 try {
+    await unlockGame();
     if (["all", "play"].includes(options.only)) {
         for (let count = 2; count <= 6; ++count)
             await runCase("perfect performance with " + count + " players", () => perfect(count));
+        await runCase("different lesson requires a compatible alternative", noDifferentLesson);
         await runCase("first note targeted 70 ms before backing", () => boundary(-70));
         await runCase("first note after backing starts", afterBackingStarts);
         await runCase("tap outside first note tolerance during count-in", () => boundary(-220, false));
@@ -885,7 +968,7 @@ try {
     if (options.only === "selection") {
         await runCase("failed retries and cycling through different lessons", skipAndRetryLessons);
         await runCase("round difficulty progression and repetitions", difficultyProgression);
-        await runCase("different lesson requires a compatible alternative", noDifferentLesson);
+        await runCase("five players can play short lessons with one player sitting out", shortLessonsWithFivePlayers);
     }
     if (options.only === "entish") {
         await runCase("Entish clues, spoken word reveals and vocabulary row previews", entishSpeech);

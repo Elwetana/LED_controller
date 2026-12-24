@@ -232,13 +232,19 @@ static unsigned int rhythm_rgb(int colour)
     return game.vocabulary.rhythm.colours[colour].rgb;
 }
 
+static int lesson_player_count(const struct AnimalTalkRound* round, int joined)
+{
+    return joined < round->note_count ? joined : round->note_count;
+}
+
 static int round_is_compatible(int players, int round)
 {
     enum RoundCompatibility* compatibility = &game.round_compatibility[players][round];
     if (*compatibility == ROUND_UNCHECKED)
     {
         struct AnimalTalkLesson candidate;
-        *compatibility = AnimalTalk_assign_pads(&game.rounds.entries[round], players, game.vocabulary.rhythm.count,
+        const struct AnimalTalkRound* entry = &game.rounds.entries[round];
+        *compatibility = AnimalTalk_assign_pads(entry, lesson_player_count(entry, players), game.vocabulary.rhythm.count,
                                               &candidate) ? ROUND_COMPATIBLE : ROUND_INCOMPATIBLE;
     }
     return *compatibility == ROUND_COMPATIBLE;
@@ -1182,6 +1188,7 @@ static void set_lesson(const struct AnimalTalkLesson* plan, int note_count)
     for (int i = 0; i < PLAYER_COUNT; ++i)
         if (game.players[i].token[0])
             slots[count++] = i;
+    /* A short lesson leaves the unused entries in the shuffled roster without pads. */
     shuffle(slots, count);
 
     int palette[ANIMAL_TALK_MAX_COLOURS];
@@ -1206,12 +1213,13 @@ static void set_lesson(const struct AnimalTalkLesson* plan, int note_count)
 
 static int start_lesson(int round, int count)
 {
+    const struct AnimalTalkRound* entry = &game.rounds.entries[round];
     struct AnimalTalkLesson plan;
-    if (!AnimalTalk_assign_pads(&game.rounds.entries[round], count, game.vocabulary.rhythm.count, &plan))
+    if (!AnimalTalk_assign_pads(entry, lesson_player_count(entry, count), game.vocabulary.rhythm.count, &plan))
         return 0;
 
     game.active_round = round;
-    game.round = game.rounds.entries[round];
+    game.round = *entry;
     set_lesson(&plan, game.round.note_count);
     number_lesson_pitches();
     reset_attempt();
